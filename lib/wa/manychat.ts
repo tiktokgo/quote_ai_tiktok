@@ -89,3 +89,22 @@ export async function startConversation(contactId: string): Promise<void> {
     console.error("[wa/manychat] mode on failed:", err instanceof Error ? err.message : err);
   }
 }
+
+/** ManyChat tag that means "never write to me": set by the "הסר" automation (and by hand). Tags stay when
+ *  ManyChat re-subscribes a contact who writes to us again, unlike the subscription status. */
+export const OPT_OUT_TAG = "opted_out";
+
+/** The contact's last message (as lastInput) and its tag names. */
+export async function contactInfo(contactId: string): Promise<{ lastInput: string; tags: string[] }> {
+  const key = process.env.MANYCHAT_API_KEY;
+  if (!key) throw new Error("MANYCHAT_API_KEY not configured");
+  const res = await fetch(`${API}/subscriber/getInfo?subscriber_id=${encodeURIComponent(contactId)}`, {
+    headers: { Authorization: `Bearer ${key}` },
+    signal: AbortSignal.timeout(10000),
+  });
+  const text = await res.text().catch(() => "");
+  if (!res.ok) throw new Error(`manychat getInfo HTTP ${res.status}: ${text.slice(0, 200)}`);
+  const d = (JSON.parse(text) as { data?: { last_input_text?: unknown; tags?: unknown } }).data ?? {};
+  const tags = Array.isArray(d.tags) ? d.tags.map((t) => (t && typeof t === "object" && typeof (t as { name?: unknown }).name === "string" ? (t as { name: string }).name : "")).filter(Boolean) : [];
+  return { lastInput: typeof d.last_input_text === "string" ? d.last_input_text : "", tags };
+}

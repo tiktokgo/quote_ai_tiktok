@@ -5,7 +5,7 @@ import { transcribeWithUsage } from "@/lib/voiceQuote";
 import { track, costUsd } from "@/lib/v2/track";
 import { runTurn } from "@/lib/wa/ai";
 import { lookupUser, saveQuote, addExpense, createTask } from "@/lib/wa/bubble";
-import { reply, endConversation, startConversation, hasSavedFlow, hasChoiceFlow, hasTaskFlow, lastInput } from "@/lib/wa/manychat";
+import { reply, endConversation, startConversation, hasSavedFlow, hasChoiceFlow, hasTaskFlow, contactInfo, OPT_OUT_TAG } from "@/lib/wa/manychat";
 import { loadSession, saveSession, deleteSession } from "@/lib/wa/session";
 import type { WaSession } from "@/lib/wa/session";
 import { formatSummary } from "@/lib/wa/summary";
@@ -228,8 +228,18 @@ async function handle(contactId: string, incoming: Msg | null) {
   }
 
   try {
+    // The contact's tags on every message: "opted_out" (set by the "הסר" automation) silences the bot
+    // for good, even after ManyChat re-subscribes the contact because they wrote to us.
+    // If ManyChat can't tell us, stay silent: better no answer than one to someone who asked to stop.
+    speak = false;
+    const info = await contactInfo(contactId);
+    speak = true;
+    if (info.tags.includes(OPT_OUT_TAG)) {
+      await endConversation(contactId);
+      return report({ result: "blocked", why: "opted_out" });
+    }
     if (!incoming) {
-      msg = toMessage((await lastInput(contactId)).trim(), "", "");
+      msg = toMessage(info.lastInput.trim(), "", "");
       if (!msg.action && !msg.text && !msg.audioUrl && !msg.fileUrl) return report({ result: "empty" });
     }
     const user = await lookupUser(contactId);

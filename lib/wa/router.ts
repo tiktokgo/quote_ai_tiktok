@@ -37,6 +37,9 @@ Classify the user's message (usually Hebrew, sometimes a voice transcript) into 
 - task: asks for a reminder, a task, a follow-up or a meeting / calendar entry (תזכיר לי, משימה, פגישה).
 - auto_reply: an automatic message of the other side's WhatsApp Business, not written by a person now: "תודה שפנית ל...", "נחזור אליך בהקדם", away / out of office / business hours, an auto greeting of a business.
 - support: a question or problem about the app, the account, payment or subscription, a greeting, thanks, or anything else.
+  A QUESTION about what the app can do or how to do something is support, even when it is about quotes or documents
+  ("רציתי לדעת אם יש אפשרות להפוך הצעה להסכם", "איך משנים כותרת?", "למה ההצעה לא נשלחה?"). quote is only a request to prepare a quote now.
+  Asking to stop messages ("תפסיקו לשלוח", "להסיר", "לא מעוניין בהודעות") is support.
 - unsure: it could be more than one of the above and you can't tell.
 Answer only JSON: {"route": "quote|expense|task|support|auto_reply|unsure", "confidence": 0-1}`;
 
