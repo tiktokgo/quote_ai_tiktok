@@ -72,7 +72,6 @@ ${PURCHASE_URL()}`,
 📝 *הצעת מחיר*: לכתוב או להקליט, למשל "תכין הצעה לצביעת דירה ל..."
 🧾 *הוצאה*: לשלוח צילום של קבלה, והיא נכנסת להוצאות העסק
 📅 *משימה או פגישה*: "תזכיר לי מחר בעשר להתקשר לדני", והיא נכנסת ליומן`,
-  menuUpgrade: `💎 ניצלת את 5 ההצעות החינמיות. כדי להמשיך להכין הצעות, אפשר לשדרג כאן: ${PURCHASE_URL()}`,
   // No account linked to this number: maybe there is one on another number (a person links it).
   menuNoAccount: () => `היי 👋 קיבלנו את ההודעה, ונציג אמיתי (לא בוט 🙂) יחזור אליך בהקדם.
 
@@ -91,6 +90,8 @@ const SAVE_WORDS = /^(שמור|לשמור|שמירה|אישור|מאשר|מאש�
 const CANCEL_WORDS = /^(ביטול|בטל|לבטל)[.!]?$/;
 /** A new quote request ("תכין לי הצעת מחיר ל...", "צריך הצעה חדשה") — not an edit of the open draft. */
 const NEW_QUOTE_WORDS = /^(תכין|תכיני|תכינו|הכן|תיצור|צור|תעשה|תוציא|תפיק|אני צריך|צריך|בוא נכין|נכין)(\s.{0,25})?\sהצע(ה|ת)/;
+/** A message that is only a greeting: the one place the monthly "what can I do here" menu fits. */
+const GREETING = /^((היי|הי|שלום|אהלן|הלו|בוקר טוב|ערב טוב|צהריים טובים|מה נשמע|מה קורה|מה שלומך|hi|hello|hey)[\s!.,?🙂😊👋]*){1,3}$/iu;
 /** Asking to see the open quote again. */
 const SHOW_WORDS = /(איפה|תראה|תראי|שלח|תשלח|לשלוח|לראות|הראה).{0,20}הצעה|^(איפה|ההצעה)\??$/;
 const ACTIONS = ["start", "save", "cancel", "message", "assist", "human"];
@@ -246,16 +247,13 @@ async function handle(contactId: string, incoming: Msg | null) {
     if (!user) {
       if (quoteOnly || msg.action === "start") { await reply(contactId, T.noAccount()); await endConversation(contactId); return report({ result: "no_account" }); }
       if (mode === "shadow") return shadow("no_account_silent", null);
-      // A typed message from a number with no linked account: "a person will answer" + how to open
-      // (or link) an account, once a month. Not to an auto-reply, not when the router is unsure, not to files.
-      if (mode === "on" && !msg.action && msg.text && !msg.fileUrl) {
+      // A greeting ("היי", "שלום") from a number with no linked account: "a person will answer" + how to open
+      // (or link) an account, once a month. Anything else (often a reply to our own notification) stays for a person.
+      if (mode === "on" && !msg.action && GREETING.test(msg.text.trim()) && !msg.fileUrl) {
         speak = false;
         try {
-          const c = await classify(openai, msg.text);
-          cost += c.cost;
-          const props = { route: c.route, confidence: Math.round(c.confidence * 100) / 100, router: "on" };
-          if (c.route !== "auto_reply" && c.route !== "unsure" && (await sendMenu(T.menuNoAccount(), { why: "no_account", ...props }))) return;
-          return report({ result: "no_account_silent", ...props });
+          if (await sendMenu(T.menuNoAccount(), { why: "no_account", route: "support", router: "on" })) return;
+          return report({ result: "no_account_silent", route: "support", router: "on" });
         } catch (err) {
           console.error("[wa/message] no-account menu failed:", err instanceof Error ? err.message : err);
         }
@@ -378,12 +376,13 @@ async function handle(contactId: string, incoming: Msg | null) {
       }
       // support, auto_reply, unsure without the CHOICE flow: stays in Live Chat for a person.
       await endConversation(contactId);
-      // A support message gets "we got it, a person will answer" + what the bot can do, once per MENU_EVERY.
-      // Never to an auto-reply ("תודה שפנית ל...") after our own notifications: two bots must not talk.
-      if (c.route === "support") {
+      // Only a bare greeting ("היי", "שלום") gets "we got it, a person will answer" + what the bot can do,
+      // once per MENU_EVERY. A question, a problem or a reply to our own message waits for a person:
+      // the menu there broke the conversation (a reply to our notification got "a person will answer" + upgrade).
+      // Never to an auto-reply ("תודה שפנית ל...").
+      if (c.route === "support" && GREETING.test(said.trim())) {
         try {
-          const text = user.canContinue ? T.menu : `${T.menu}\n\n${T.menuUpgrade}`;
-          if (await sendMenu(text, { ...props, ...(user.canContinue ? {} : { why: "over_limit" }) })) return;
+          if (await sendMenu(T.menu, props)) return;
         } catch (err) {
           // The message still waits for a person in Live Chat: no error text.
           console.error("[wa/message] menu failed:", err instanceof Error ? err.message : err);
