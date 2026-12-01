@@ -9,6 +9,8 @@ import type { KeyRow } from "@/lib/mcp";
 // One AI turn (up to three model calls) and the save in Bubble.
 export const maxDuration = 60;
 
+const MAX_BATCH = 10;
+
 type Props = { params: Promise<{ key: string }> };
 type RpcRequest = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
 
@@ -47,7 +49,14 @@ export async function POST(req: Request, { params }: Props) {
     return reply(failure(null, -32700, "Parse error"), 400);
   }
 
+  // A batch is how one request could carry hundreds of paid calls. Claude and ChatGPT send one message
+  // per request; an older client may still group its handshake, so a short batch with one tool call passes.
+  if (Array.isArray(body) && (body.length > MAX_BATCH || body.filter((m) => m?.method === "tools/call").length > 1)) {
+    return reply(failure(null, -32600, `Send one tool call per request (at most ${MAX_BATCH} messages in a batch).`), 400);
+  }
+
   const handle = async (m: RpcRequest) => {
+    if (!m || typeof m !== "object" || Array.isArray(m)) return failure(null, -32600, "Invalid Request");
     // A notification gets no answer.
     if (m.id === undefined || m.id === null) return null;
     try {
@@ -79,12 +88,16 @@ export async function POST(req: Request, { params }: Props) {
       }
     } catch (err) {
       console.error("[mcp] error:", err instanceof Error ? err.message : err);
-      return result(m.id, { content: [{ type: "text", text: "משהו השתבש בצד של תיקתוק, ולא ברור אם ההצעה נשמרה. בדקו באפליקציה לפני שמנסים שוב." }], isError: true });
+      return result(m.id, { content: [{ type: "text", text: "משהו השתבש בצד של תיקתוק, ולא ברור אם הפעולה נשמרה. בדקו באפליקציה לפני שמנסים שוב." }], isError: true });
     }
   };
 
   if (Array.isArray(body)) {
-    const answers = (await Promise.all(body.map(handle))).filter(Boolean);
+    const answers = [];
+    for (const m of body) {
+      const a = await handle(m);
+      if (a) answers.push(a);
+    }
     return answers.length ? reply(answers) : new Response(null, { status: 202, headers: HEADERS });
   }
   const answer = await handle(body);

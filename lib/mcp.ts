@@ -83,7 +83,8 @@ export async function replaceKey(userId: string, bubbleEnv: "live" | "test"): Pr
   const res = await supabase("mcp_keys", {
     method: "POST",
     headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-    body: JSON.stringify({ user_id: userId, key_hash: hashKey(key), bubble_env: bubbleEnv, created_at: new Date().toISOString(), last_used_at: null, day: null, calls: 0 }),
+    // day and calls are left out on purpose: a new link keeps today's count, so making links is not a way around the cap.
+    body: JSON.stringify({ user_id: userId, key_hash: hashKey(key), bubble_env: bubbleEnv, created_at: new Date().toISOString(), last_used_at: null }),
   });
   if (!res.ok) throw new Error(`mcp_keys save HTTP ${res.status}: ${(await res.text().catch(() => "")).slice(0, 200)}`);
   return key;
@@ -96,27 +97,44 @@ export async function removeKey(userId: string): Promise<void> {
 
 const israelDay = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Jerusalem" });
 
-/** Counts this call. false = the day's calls are used up. */
+/**
+ * Counts this call. false = the day's calls are used up.
+ * The row is read fresh and written only if nobody changed it in between (the PATCH names the count it read),
+ * so calls that arrive together cannot all pass on the same old count. A loser reads again; after a few
+ * rounds of that it is refused, which is what a burst deserves.
+ */
 async function countCall(owner: KeyRow): Promise<boolean> {
   const day = israelDay();
-  const used = owner.day === day ? owner.calls ?? 0 : 0;
-  if (used >= CALLS_PER_DAY) return false;
-  const res = await supabase(`mcp_keys?user_id=eq.${enc(owner.user_id)}`, {
-    method: "PATCH",
-    headers: { Prefer: "return=minimal" },
-    body: JSON.stringify({ day, calls: used + 1, last_used_at: new Date().toISOString() }),
-  });
-  if (!res.ok) throw new Error(`mcp_keys count HTTP ${res.status}`);
-  return true;
+  const who = `user_id=eq.${enc(owner.user_id)}`;
+  for (let round = 0; round < 5; round++) {
+    const read = await supabase(`mcp_keys?${who}&select=day,calls`);
+    if (!read.ok) throw new Error(`mcp_keys count HTTP ${read.status}`);
+    const row = ((await read.json()) as { day: string | null; calls: number | null }[])[0];
+    if (!row) return false;
+    const calls = row.calls ?? 0;
+    const used = row.day === day ? calls : 0;
+    if (used >= CALLS_PER_DAY) return false;
+    const unchanged = `calls=eq.${calls}&${row.day ? `day=eq.${row.day}` : "day=is.null"}`;
+    const write = await supabase(`mcp_keys?${who}&${unchanged}`, {
+      method: "PATCH",
+      headers: { Prefer: "return=representation" },
+      body: JSON.stringify({ day, calls: used + 1, last_used_at: new Date().toISOString() }),
+    });
+    if (!write.ok) throw new Error(`mcp_keys count HTTP ${write.status}`);
+    if (((await write.json()) as unknown[]).length) return true;
+  }
+  return false;
 }
 
 // ── Bubble ──────────────────────────────────────────────────────────────────
 
 async function bubble(url: string, isTest: boolean, body: Record<string, unknown>): Promise<{ status: number; text: string }> {
   const key = process.env.BUBBLE_API_KEY;
+  // These workflows take the user id in the body, so they must never be called without the token.
+  if (!key) throw new Error("BUBBLE_API_KEY not configured");
   const res = await fetch(isTest ? toBubbleTest(url) : url, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(15000),
   });
@@ -233,6 +251,11 @@ async function createQuote(owner: KeyRow, args: Record<string, unknown>): Promis
 
   /** Everything before the save. A ToolResult = stop here with this answer. */
   const prepare = async (): Promise<ToolResult | { quote: Partial<QuoteV2> & { items: NonNullable<QuoteV2["items"]> } }> => {
+    // Counted first: every call from here on costs a Bubble workflow run, also the ones that end in a refusal.
+    if (!(await countCall(owner))) {
+      report("daily_cap");
+      return say("הגעתם למספר הפעולות היומי דרך החיבור הזה. אפשר להמשיך מחר, או ליצור הצעה ישירות באפליקציה.", true);
+    }
     const user = await lookupUser(userId, isTest);
     if (!user) {
       report("no_user");
@@ -242,12 +265,9 @@ async function createQuote(owner: KeyRow, args: Record<string, unknown>): Promis
       report("over_limit");
       return say(`נגמרו המסמכים החינמיים בחשבון תיקתוק, ולכן ההצעה לא נוצרה. כדי להמשיך ללא הגבלה: ${PURCHASE_URL}`, true);
     }
-    if (!(await countCall(owner))) {
-      report("daily_cap");
-      return say("הגעתם למספר ההצעות היומי דרך החיבור הזה. אפשר להמשיך מחר, או ליצור הצעה ישירות באפליקציה.", true);
-    }
 
-    const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+    // The function lives 60 seconds (route.ts): no silent retries, and no call that outlasts it.
+    const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, timeout: 20000, maxRetries: 0 });
     const turn = await runTurn(openai, { company_name: user.companyName, industry: user.industry, user_id: userId }, [{ role: "user", content: description }], {});
     cost = turn.cost;
     // suggested_items are offers the owner never asked for: they stay out of a quote nobody reviews here.

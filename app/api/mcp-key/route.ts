@@ -8,6 +8,8 @@ import { keyOfUser, removeKey, replaceKey } from "@/lib/mcp";
  * DELETE: disconnect.
  */
 
+const PUBLIC_ORIGIN = process.env.MCP_PUBLIC_ORIGIN || "https://bot.tik-tok.co.il";
+
 const fail = (err: unknown) => {
   console.error("[mcp-key] error:", err instanceof Error ? err.message : err);
   return Response.json({ ok: false, message: "failed" }, { status: 500 });
@@ -30,7 +32,10 @@ export async function POST(req: Request) {
   try {
     const body = (await req.json().catch(() => ({}))) as { bubble_env?: string };
     const key = await replaceKey(auth.userId, body.bubble_env === "test" ? "test" : "live");
-    return Response.json({ ok: true, link: `${new URL(req.url).origin}/api/mcp/${key}` });
+    // On Vercel the link always points at the public address, whatever host the request came in on
+    // (a deployment's own *.vercel.app address would give a link that dies with that deployment).
+    const origin = process.env.VERCEL ? PUBLIC_ORIGIN : new URL(req.url).origin;
+    return Response.json({ ok: true, link: `${origin}/api/mcp/${key}` });
   } catch (err) {
     return fail(err);
   }

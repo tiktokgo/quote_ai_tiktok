@@ -1,6 +1,9 @@
 import { verifyToken } from "@/lib/verifyToken";
 import ConnectPage from "@/components/ConnectPage";
 
+// The address carries the user's token: it must not travel on as a Referer.
+export const metadata = { referrer: "no-referrer" as const };
+
 interface PageProps {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 }
