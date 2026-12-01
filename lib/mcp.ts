@@ -178,12 +178,16 @@ export const TOOLS = [
       "Create a new price quote (הצעת מחיר) in the owner's account in תיקתוק (tik-tok.co.il, an Israeli quotes and invoices app; not the TikTok video app). " +
       "Pass everything the owner said: the client (name, address, phone), the work, quantities, prices, VAT, discount, terms. " +
       "Prices are only what the owner stated: never invent or estimate a price. If the owner gave no price at all, ask them before calling. " +
+      "When the owner gave only a short line (\"הצעה על 30,000 לקידום אתרים\"), do not save it as it is. First offer, once and briefly, to make it a fuller quote: " +
+      "propose 3-6 line items that spell out what the work includes, and 2-3 optional extras they may want to add, all without prices of your own, and ask who the client is if it was not said. " +
+      "Then call with what they chose. If they say to save it as it is, do that. " +
       "Every call saves a NEW quote, so call it once, when the details are complete; later changes are made in the Tiktok app. " +
-      "The quote is saved as a draft that the owner reviews and sends to the client from the app.",
+      "The quote is saved as a draft that the owner reviews and sends to the client from the app. " +
+      "The result includes a link to that draft: always show it to the owner as a link.",
     inputSchema: {
       type: "object",
       properties: {
-        description: { type: "string", description: "The job in the owner's words, in Hebrew: the client, the work, quantities and prices in ₪." },
+        description: { type: "string", description: "The whole job in Hebrew: the client, every line item the owner approved (with what it includes), quantities, prices in ₪, VAT, discount, terms. One price for everything, or a price per item, as the owner said it." },
       },
       required: ["description"],
     },
@@ -227,36 +231,53 @@ async function createQuote(owner: KeyRow, args: Record<string, unknown>): Promis
   const report = (result: string, props: Record<string, string | number | boolean | null> = {}) =>
     after(() => track({ event: "mcp_quote", user_id: userId, props: { result, test: isTest, ...props }, cost_usd: cost || undefined }));
 
-  const user = await lookupUser(userId, isTest);
-  if (!user) {
-    report("no_user");
-    return say("החשבון של הקישור הזה לא נמצא בתיקתוק. צרו קישור חדש מתוך האפליקציה.", true);
-  }
-  if (!user.canContinue) {
-    report("over_limit");
-    return say(`נגמרו המסמכים החינמיים בחשבון תיקתוק, ולכן ההצעה לא נוצרה. כדי להמשיך ללא הגבלה: ${PURCHASE_URL}`, true);
-  }
-  if (!(await countCall(owner))) {
-    report("daily_cap");
-    return say("הגעתם למספר ההצעות היומי דרך החיבור הזה. אפשר להמשיך מחר, או ליצור הצעה ישירות באפליקציה.", true);
-  }
+  /** Everything before the save. A ToolResult = stop here with this answer. */
+  const prepare = async (): Promise<ToolResult | { quote: Partial<QuoteV2> & { items: NonNullable<QuoteV2["items"]> } }> => {
+    const user = await lookupUser(userId, isTest);
+    if (!user) {
+      report("no_user");
+      return say("החשבון של הקישור הזה לא נמצא בתיקתוק. צרו קישור חדש מתוך האפליקציה.", true);
+    }
+    if (!user.canContinue) {
+      report("over_limit");
+      return say(`נגמרו המסמכים החינמיים בחשבון תיקתוק, ולכן ההצעה לא נוצרה. כדי להמשיך ללא הגבלה: ${PURCHASE_URL}`, true);
+    }
+    if (!(await countCall(owner))) {
+      report("daily_cap");
+      return say("הגעתם למספר ההצעות היומי דרך החיבור הזה. אפשר להמשיך מחר, או ליצור הצעה ישירות באפליקציה.", true);
+    }
 
-  const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-  const turn = await runTurn(openai, { company_name: user.companyName, industry: user.industry, user_id: userId }, [{ role: "user", content: description }], {});
-  cost = turn.cost;
-  // suggested_items are offers the owner never asked for: they stay out of a quote nobody reviews here.
-  const { suggested_items: _offers, pending: _pending, task: _task, ...quote } = turn.quote;
-  void _offers; void _pending; void _task;
+    const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+    const turn = await runTurn(openai, { company_name: user.companyName, industry: user.industry, user_id: userId }, [{ role: "user", content: description }], {});
+    cost = turn.cost;
+    // suggested_items are offers the owner never asked for: they stay out of a quote nobody reviews here.
+    const { suggested_items: _offers, pending: _pending, task: _task, ...draft } = turn.quote;
+    void _offers; void _pending; void _task;
 
-  if (!turn.updated || !quote.items?.length) {
-    report("not_a_quote");
-    return say("לא הצלחתי להבין מהתיאור איזו עבודה להציע. בקשו מבעל העסק לתאר שוב: מי הלקוח, מה העבודה ומה המחיר. שום דבר לא נשמר.", true);
+    if (!turn.updated || !draft.items?.length) {
+      report("not_a_quote");
+      return say("לא הצלחתי להבין מהתיאור איזו עבודה להציע. בקשו מבעל העסק לתאר שוב: מי הלקוח, מה העבודה ומה המחיר. שום דבר לא נשמר.", true);
+    }
+    if (draft.pricing_mode !== "per_item" && !computeTotals(draft).subtotal) {
+      report("no_price", { items: draft.items.length });
+      return say("לא נאמר מחיר, ולכן ההצעה עוד לא נשמרה. שאלו את בעל העסק מה המחיר (סכום אחד לכל העבודה, או מחיר לכל פריט), ואז קראו שוב ל-create_quote עם התיאור המלא כולל המחיר. אל תמציאו מחיר.");
+    }
+    return { quote: { ...draft, items: draft.items } };
+  };
+
+  // A failure up to here is before anything was written, so the caller can be told so for certain
+  // (a failure in the save itself stays "not clear": route.ts).
+  let prepared: Awaited<ReturnType<typeof prepare>>;
+  try {
+    prepared = await prepare();
+  } catch (err) {
+    console.error("[mcp] before save:", err instanceof Error ? err.message : err);
+    report("failed_before_save");
+    return say("תקלה זמנית בצד של תיקתוק. ההצעה לא נשמרה, ואפשר לנסות שוב בעוד רגע.", true);
   }
+  if ("content" in prepared) return prepared;
+  const { quote } = prepared;
   const totals = computeTotals(quote);
-  if (quote.pricing_mode !== "per_item" && !totals.subtotal) {
-    report("no_price", { items: quote.items.length });
-    return say("לא נאמר מחיר, ולכן ההצעה עוד לא נשמרה. שאלו את בעל העסק מה המחיר (סכום אחד לכל העבודה, או מחיר לכל פריט), ואז קראו שוב ל-create_quote עם התיאור המלא כולל המחיר. אל תמציאו מחיר.");
-  }
 
   const saved = await saveQuote(quote, userId, isTest);
   const perItem = quote.pricing_mode === "per_item";
@@ -277,7 +298,9 @@ async function createQuote(owner: KeyRow, args: Record<string, unknown>): Promis
         ? `לפני מע"מ: ${formatILS(totals.beforeVat)} · כולל מע"מ: ${formatILS(totals.grandTotal)}`
         : `סה"כ: ${formatILS(totals.beforeVat)} (בלי תוספת מע"מ)`,
       totals.missingPrices ? `${totals.missingPrices === 1 ? "פריט אחד נשמר" : `${totals.missingPrices} פריטים נשמרו`} בלי מחיר. את המחיר משלימים באפליקציה.` : "",
-      saved.url ? `לעבור על ההצעה ולשלוח ללקוח: ${saved.url}` : "ההצעה מחכה באפליקציית תיקתוק. שם עוברים עליה ושולחים ללקוח.",
+      saved.url
+        ? `קישור לטיוטה, לעבור עליה ולשלוח ללקוח (הציגו אותו לבעל העסק כקישור): ${saved.url}`
+        : "ההצעה מחכה באפליקציית תיקתוק. שם עוברים עליה ושולחים ללקוח.",
       "שינויים בהצעה הזו עושים באפליקציה. קריאה נוספת ל-create_quote תיצור הצעה חדשה.",
     ]
       .filter(Boolean)

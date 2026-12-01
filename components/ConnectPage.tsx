@@ -162,8 +162,8 @@ export default function ConnectPage({ token, bubbleEnv }: Props) {
         ]} />
 
         <Steps title="ב-ChatGPT" steps={[
-          "ב-ChatGPT במחשב: הגדרות ← Apps ← מתקדם, ומדליקים את Developer mode.",
-          "Create app, בשם כותבים תיקתוק, מדביקים את הקישור, ובאימות בוחרים No authentication.",
+          "ב-ChatGPT במחשב: Plugins ← Add ← Add custom MCP server.",
+          "בשם כותבים תיקתוק, ב-Server URL מדביקים את הקישור, ב-Authentication בוחרים בלי אימות, מסמנים את תיבת האישור ולוחצים Create as a plugin.",
           "בשיחה חדשה בוחרים את תיקתוק מהכלים ומבקשים הצעת מחיר, משימה או פגישה.",
         ]} />
 
