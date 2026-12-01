@@ -25,6 +25,10 @@ export async function POST(req: NextRequest) {
     email?: string;
     phone?: string;
     address?: string;
+    /** "mcp" = a token for the connect page only (below). Anything else: the chat token, as always. */
+    scope?: string;
+    /** With scope "mcp": which Bubble database the link saves into. Anything containing "test" = version-test. */
+    env?: string;
   };
 
   try {
@@ -48,6 +52,28 @@ export async function POST(req: NextRequest) {
   if (typeof body.api_key !== "string" || !safeEqual(body.api_key, validApiKey)) {
     return new Response(JSON.stringify({ error: "Invalid api_key" }), {
       status: 401,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  // The connect page (/connect, lib/mcp.ts connectToken): a token that can only make or remove the user's
+  // Claude / ChatGPT link. It lives an hour at most, carries nothing but the user and the environment, and
+  // the chat routes refuse it (they need company_name and industry) — just as /api/mcp-key refuses a chat token.
+  if (body.scope === "mcp") {
+    if (typeof body.user_id !== "string" || !body.user_id.trim()) {
+      return new Response(JSON.stringify({ error: "user_id is required" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    const mcpHours = Math.min(Math.max(Number(body.expiresInHours ?? 0.5) || 0.5, 0.1), 1);
+    const mcpToken = jwt.sign(
+      { user_id: body.user_id.trim(), scope: "mcp", env: /test/i.test(body.env ?? "") ? "test" : "live" },
+      jwtSecret,
+      { expiresIn: Math.round(mcpHours * 3600) },
+    );
+    return new Response(JSON.stringify({ token: mcpToken, url: `/connect?token=${mcpToken}` }), {
+      status: 200,
       headers: { "Content-Type": "application/json" },
     });
   }

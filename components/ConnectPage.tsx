@@ -9,7 +9,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 interface Props {
   token: string;
-  bubbleEnv: "live" | "test";
 }
 
 type Status = { connected: boolean; createdAt: string | null; lastUsedAt: string | null };
@@ -33,7 +32,7 @@ function Steps({ title, steps }: { title: string; steps: string[] }) {
   );
 }
 
-export default function ConnectPage({ token, bubbleEnv }: Props) {
+export default function ConnectPage({ token }: Props) {
   const [status, setStatus] = useState<Status | null>(null);
   const [link, setLink] = useState("");
   const [busy, setBusy] = useState(false);
@@ -46,12 +45,12 @@ export default function ConnectPage({ token, bubbleEnv }: Props) {
     const res = await fetch("/api/mcp-key", {
       method,
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      ...(method === "POST" ? { body: JSON.stringify({ bubble_env: bubbleEnv }) } : {}),
+      ...(method === "POST" ? { body: "{}" } : {}),
     });
     const j = (await res.json().catch(() => ({}))) as { ok?: boolean; link?: string } & Partial<Status>;
     if (!res.ok || !j.ok) throw new Error("failed");
     return j;
-  }, [token, bubbleEnv]);
+  }, [token]);
 
   useEffect(() => {
     call("GET")

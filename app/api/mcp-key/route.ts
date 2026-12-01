@@ -1,14 +1,18 @@
-import { userIdFromRequest } from "@/lib/auth";
-import { keyOfUser, removeKey, replaceKey } from "@/lib/mcp";
+import { connectToken, keyOfUser, removeKey, replaceKey } from "@/lib/mcp";
 
 /**
- * The owner's link for Claude or ChatGPT, managed from /connect (opened from Bubble with the user's JWT).
+ * The owner's link for Claude or ChatGPT, managed from /connect.
+ * Only with the connect page's own token (Authorization: Bearer; /api/token with scope "mcp"):
+ * a chat token is refused. The user and the Bubble environment come from that token, never from the body.
  * GET: whether there is a link, and since when (the key itself is not kept).
- * POST { bubble_env }: a new link; the old one stops working.
+ * POST: a new link; the old one stops working.
  * DELETE: disconnect.
  */
 
 const PUBLIC_ORIGIN = process.env.MCP_PUBLIC_ORIGIN || "https://bot.tik-tok.co.il";
+
+const who = (req: Request) => connectToken(req.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "");
+const refuse = () => Response.json({ ok: false, message: "Unauthorized" }, { status: 401 });
 
 const fail = (err: unknown) => {
   console.error("[mcp-key] error:", err instanceof Error ? err.message : err);
@@ -16,8 +20,8 @@ const fail = (err: unknown) => {
 };
 
 export async function GET(req: Request) {
-  const auth = userIdFromRequest(req);
-  if (!auth.ok) return Response.json({ ok: false, message: "Unauthorized" }, { status: 401 });
+  const auth = who(req);
+  if (!auth) return refuse();
   try {
     const row = await keyOfUser(auth.userId);
     return Response.json({ ok: true, connected: !!row, createdAt: row?.created_at ?? null, lastUsedAt: row?.last_used_at ?? null });
@@ -27,11 +31,10 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const auth = userIdFromRequest(req);
-  if (!auth.ok) return Response.json({ ok: false, message: "Unauthorized" }, { status: 401 });
+  const auth = who(req);
+  if (!auth) return refuse();
   try {
-    const body = (await req.json().catch(() => ({}))) as { bubble_env?: string };
-    const key = await replaceKey(auth.userId, body.bubble_env === "test" ? "test" : "live");
+    const key = await replaceKey(auth.userId, auth.env);
     // On Vercel the link always points at the public address, whatever host the request came in on
     // (a deployment's own *.vercel.app address would give a link that dies with that deployment).
     const origin = process.env.VERCEL ? PUBLIC_ORIGIN : new URL(req.url).origin;
@@ -42,8 +45,8 @@ export async function POST(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  const auth = userIdFromRequest(req);
-  if (!auth.ok) return Response.json({ ok: false, message: "Unauthorized" }, { status: 401 });
+  const auth = who(req);
+  if (!auth) return refuse();
   try {
     await removeKey(auth.userId);
     return Response.json({ ok: true });

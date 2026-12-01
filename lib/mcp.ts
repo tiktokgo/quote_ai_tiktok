@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import jwt from "jsonwebtoken";
 import { after } from "next/server";
 import OpenAI from "openai";
 import { runTurn } from "@/lib/wa/ai";
@@ -33,6 +34,25 @@ export const INSTRUCTIONS =
 const PURCHASE_URL = "https://app.tik-tok.co.il/purchase";
 /** A leaked link or a looping agent stops here: a quote is paid AI, and every call writes into the account. */
 const CALLS_PER_DAY = 100;
+
+// ── The connect page's token ────────────────────────────────────────────────
+
+/**
+ * The token Bubble asks /api/token for with scope "mcp": who the user is and which Bubble database
+ * their link saves into. A chat token (no scope) is refused here, so a leaked chat link cannot be
+ * turned into a permanent connector link.
+ */
+export function connectToken(token: string): { userId: string; env: "live" | "test" } | null {
+  const secret = process.env.JWT_SECRET;
+  if (!secret || !token) return null;
+  try {
+    const p = jwt.verify(token, secret, { algorithms: ["HS256"] }) as { user_id?: unknown; scope?: unknown; env?: unknown };
+    if (p.scope !== "mcp" || typeof p.user_id !== "string" || !p.user_id) return null;
+    return { userId: p.user_id, env: p.env === "test" ? "test" : "live" };
+  } catch {
+    return null;
+  }
+}
 
 // ── Keys ────────────────────────────────────────────────────────────────────
 
