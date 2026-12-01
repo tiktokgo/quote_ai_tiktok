@@ -21,14 +21,13 @@ const card: React.CSSProperties = { background: "#fff", border: `1px solid ${C.l
 const primary: React.CSSProperties = { background: C.blue, color: "#fff", border: 0, borderRadius: 12, padding: "12px 20px", fontSize: 16, fontWeight: 600, fontFamily: "inherit", cursor: "pointer" };
 const quiet: React.CSSProperties = { background: "transparent", color: C.blue, border: `1px solid ${C.line}`, borderRadius: 12, padding: "10px 16px", fontSize: 14, fontWeight: 500, fontFamily: "inherit", cursor: "pointer" };
 
-function Steps({ title, steps }: { title: string; steps: string[] }) {
+/** The two logos (public/connect, supplied by Amit). The how-to steps live in Bubble, next to the button that opens this page. */
+function Logo({ src, name }: { src: string; name: string }) {
   return (
-    <section style={card}>
-      <h2 style={{ fontSize: 17, fontWeight: 600, color: C.dark, marginBottom: 10 }}>{title}</h2>
-      <ol style={{ listStyle: "decimal", paddingInlineStart: 22, color: C.dark, fontSize: 15, lineHeight: 1.7 }}>
-        {steps.map((s) => <li key={s}>{s}</li>)}
-      </ol>
-    </section>
+    <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 56, height: 56, borderRadius: 16, background: "#fff", border: `1px solid ${C.line}` }}>
+      {/* eslint-disable-next-line @next/next/no-img-element -- two small fixed files; no need for the image optimizer */}
+      <img src={src} alt={name} width={34} height={34} style={{ display: "block" }} />
+    </span>
   );
 }
 
@@ -90,16 +89,19 @@ export default function ConnectPage({ token }: Props) {
 
   return (
     <main dir="rtl" style={{ minHeight: "100dvh", background: C.bg, padding: "24px 16px 48px" }}>
-      <div style={{ maxWidth: 620, margin: "0 auto", display: "grid", gap: 16 }}>
-        <header>
-          <h1 style={{ fontSize: 24, fontWeight: 700, color: C.dark, marginBottom: 6 }}>תיקתוק בתוך Claude או ChatGPT</h1>
+      <div style={{ maxWidth: 520, margin: "0 auto", display: "grid", gap: 16 }}>
+        <header style={{ textAlign: "center" }}>
+          <div style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 12, marginBottom: 14 }}>
+            <Logo src="/connect/claude.jpg" name="Claude" />
+            <Logo src="/connect/chatgpt.png" name="ChatGPT" />
+          </div>
+          <h1 style={{ fontSize: 22, fontWeight: 700, color: C.dark, marginBottom: 6 }}>הקישור האישי שלכם</h1>
           <p style={{ fontSize: 15, lineHeight: 1.6, color: C.muted }}>
-            מחברים את ה-Claude או ה-ChatGPT שלכם לתיקתוק, ומבקשים מהם במילים שלכם הצעת מחיר, משימה או פגישה. ההצעה נשמרת בתיקתוק כטיוטה שאתם עוברים עליה ושולחים ללקוח, והמשימות והפגישות נכנסות ליומן.
+            יוצרים קישור, מעתיקים, ומדביקים אותו ב-Claude או ב-ChatGPT.
           </p>
         </header>
 
         <section style={card}>
-          <h2 style={{ fontSize: 17, fontWeight: 600, color: C.dark, marginBottom: 10 }}>הקישור האישי שלכם</h2>
 
           {!status && !error && <p style={{ color: C.muted, fontSize: 15 }}>טוען…</p>}
 
@@ -152,23 +154,6 @@ export default function ConnectPage({ token }: Props) {
             הקישור הוא כמו סיסמה: מי שמחזיק בו יכול ליצור הצעות מחיר ומשימות בחשבון שלכם. אל תשתפו אותו, ואם הוא הגיע למישהו אחר צרו קישור חדש.
           </p>
         </section>
-
-        <Steps title="ב-Claude" steps={[
-          "באתר או באפליקציה של Claude: הגדרות ← Connectors.",
-          "Add custom connector, בשם כותבים תיקתוק, ומדביקים את הקישור.",
-          "בשיחה חדשה מפעילים את תיקתוק ומבקשים: \"תכין הצעת מחיר לדני מחולון, צביעת 3 חדרים, 2,400 ש\"ח\".",
-          "אפשר גם: \"תקבע לי פגישה עם רונית ביום חמישי ב-10:30\", או \"תוסיף משימה להתקשר לספק מחר\".",
-        ]} />
-
-        <Steps title="ב-ChatGPT" steps={[
-          "ב-ChatGPT במחשב: Plugins ← Add ← Add custom MCP server.",
-          "בשם כותבים תיקתוק, ב-Server URL מדביקים את הקישור, ב-Authentication בוחרים בלי אימות, מסמנים את תיבת האישור ולוחצים Create as a plugin.",
-          "בשיחה חדשה בוחרים את תיקתוק מהכלים ומבקשים הצעת מחיר, משימה או פגישה.",
-        ]} />
-
-        <p style={{ fontSize: 13, lineHeight: 1.6, color: C.muted }}>
-          ב-ChatGPT וב-Claude האפשרות לחבר כלי חיצוני קיימת רק בחלק מהמנויים. כל הצעה שנוצרת כך נספרת כמו הצעה שנוצרה באפליקציה.
-        </p>
       </div>
     </main>
   );
