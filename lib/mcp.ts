@@ -121,21 +121,24 @@ async function bubble(url: string, isTest: boolean, body: Record<string, unknown
 const sibling = (name: string) => process.env.BUBBLE_WEBHOOK_URL?.replace(/update_quote\/?$/, name);
 
 /**
- * mcp_quote_user (Bubble backend workflow, to be built like wa_quote_user but by the user's unique id):
- * body { user_id } → { response: { company_name, industry, can_continue } }.
+ * mcp_quote_user (Bubble backend workflow): a copy of wa_quote_user whose searches find the user by
+ * unique id instead of Manychat_id. Same parameter and same answer:
+ * body { id } → { response: { user_id, company_name_2025, industry, can_continue: "yes" | "no" } }.
  * can_continue = the user may create another quote (subscription, or free documents left).
- * null = Bubble has no such user.
+ * null = Bubble has no such user (user_id comes back empty).
  */
 async function lookupUser(userId: string, isTest: boolean): Promise<{ companyName: string; industry: string; canContinue: boolean } | null> {
   const url = process.env.BUBBLE_MCP_USER_URL || sibling("mcp_quote_user");
   if (!url) throw new Error("BUBBLE_MCP_USER_URL not configured");
-  const { status, text } = await bubble(url, isTest, { user_id: userId });
+  const { status, text } = await bubble(url, isTest, { id: userId });
   if (status !== 200) throw new Error(`mcp_quote_user HTTP ${status}: ${text.slice(0, 200)}`);
   const j = JSON.parse(text);
   const r = (j.response ?? j) as Record<string, unknown>;
-  if (typeof r.company_name !== "string" && r.can_continue === undefined) return null;
+  if (typeof r.user_id !== "string" || r.user_id.trim() !== userId) return null;
+  // The key in Bubble is company_name_2025 (seen in the editor, 1/12/2026).
+  const company = r.company_name_2025 ?? r.company_name;
   return {
-    companyName: typeof r.company_name === "string" ? r.company_name : "",
+    companyName: typeof company === "string" ? company : "",
     industry: typeof r.industry === "string" ? r.industry : "",
     canContinue: r.can_continue === true || r.can_continue === "yes",
   };
