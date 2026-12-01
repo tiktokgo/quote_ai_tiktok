@@ -93,9 +93,9 @@ export default function ConnectPage({ token, bubbleEnv }: Props) {
     <main dir="rtl" style={{ minHeight: "100dvh", background: C.bg, padding: "24px 16px 48px" }}>
       <div style={{ maxWidth: 620, margin: "0 auto", display: "grid", gap: 16 }}>
         <header>
-          <h1 style={{ fontSize: 24, fontWeight: 700, color: C.dark, marginBottom: 6 }}>הצעות מחיר מתוך Claude או ChatGPT</h1>
+          <h1 style={{ fontSize: 24, fontWeight: 700, color: C.dark, marginBottom: 6 }}>תיקתוק בתוך Claude או ChatGPT</h1>
           <p style={{ fontSize: 15, lineHeight: 1.6, color: C.muted }}>
-            מחברים את ה-Claude או ה-ChatGPT שלכם לתיקתוק, ומבקשים מהם הצעת מחיר במילים שלכם. ההצעה נשמרת בתיקתוק כטיוטה, ואתם עוברים עליה ושולחים ללקוח.
+            מחברים את ה-Claude או ה-ChatGPT שלכם לתיקתוק, ומבקשים מהם במילים שלכם הצעת מחיר, משימה או פגישה. ההצעה נשמרת בתיקתוק כטיוטה שאתם עוברים עליה ושולחים ללקוח, והמשימות והפגישות נכנסות ליומן.
           </p>
         </header>
 
@@ -150,7 +150,7 @@ export default function ConnectPage({ token, bubbleEnv }: Props) {
           {error && <p role="alert" style={{ marginTop: 12, fontSize: 14, color: C.red }}>לא הצליח. נסו שוב.</p>}
 
           <p style={{ marginTop: 14, fontSize: 13, lineHeight: 1.6, color: C.muted }}>
-            הקישור הוא כמו סיסמה: מי שמחזיק בו יכול ליצור הצעות מחיר בחשבון שלכם. אל תשתפו אותו, ואם הוא הגיע למישהו אחר צרו קישור חדש.
+            הקישור הוא כמו סיסמה: מי שמחזיק בו יכול ליצור הצעות מחיר ומשימות בחשבון שלכם. אל תשתפו אותו, ואם הוא הגיע למישהו אחר צרו קישור חדש.
           </p>
         </section>
 
@@ -158,12 +158,13 @@ export default function ConnectPage({ token, bubbleEnv }: Props) {
           "באתר או באפליקציה של Claude: הגדרות ← Connectors.",
           "Add custom connector, בשם כותבים תיקתוק, ומדביקים את הקישור.",
           "בשיחה חדשה מפעילים את תיקתוק ומבקשים: \"תכין הצעת מחיר לדני מחולון, צביעת 3 חדרים, 2,400 ש\"ח\".",
+          "אפשר גם: \"תקבע לי פגישה עם רונית ביום חמישי ב-10:30\", או \"תוסיף משימה להתקשר לספק מחר\".",
         ]} />
 
         <Steps title="ב-ChatGPT" steps={[
           "ב-ChatGPT במחשב: הגדרות ← Apps ← מתקדם, ומדליקים את Developer mode.",
           "Create app, בשם כותבים תיקתוק, מדביקים את הקישור, ובאימות בוחרים No authentication.",
-          "בשיחה חדשה בוחרים את תיקתוק מהכלים ומבקשים הצעת מחיר.",
+          "בשיחה חדשה בוחרים את תיקתוק מהכלים ומבקשים הצעת מחיר, משימה או פגישה.",
         ]} />
 
         <p style={{ fontSize: 13, lineHeight: 1.6, color: C.muted }}>

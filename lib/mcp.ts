@@ -4,6 +4,7 @@ import OpenAI from "openai";
 import { runTurn } from "@/lib/wa/ai";
 import { buildPerItemPayload, buildTotalPayload, computeTotals, formatILS, formatQty, toBubbleTest } from "@/lib/v2/quote";
 import { track } from "@/lib/v2/track";
+import { TASK_TYPES, israelNow, toIso } from "@/lib/wa/task";
 import type { QuoteV2 } from "@/lib/v2/quote";
 
 /**
@@ -14,8 +15,11 @@ import type { QuoteV2 } from "@/lib/v2/quote";
  * Each owner's link carries a personal key (/api/mcp/<key>). Supabase table `mcp_keys`
  * (tiktok-hq/docs/snippets/mcp_keys.sql) keeps only the key's hash, next to the Bubble user id.
  *
- * One tool, create_quote: the description goes through the same AI turn as the WhatsApp bot (lib/wa/ai.ts)
- * and is saved with the same Bubble workflows as /api/v2/approve-quote. Nothing here reads quotes back.
+ * Two tools, and nothing here reads data back:
+ * - create_quote: the description goes through the same AI turn as the WhatsApp bot (lib/wa/ai.ts) and is
+ *   saved with the same Bubble workflows as /api/v2/approve-quote.
+ * - create_task: a task or a meeting in the app's calendar, with the WhatsApp bot's Bubble workflow
+ *   (wa_create_task). The caller is a model, so it sends the fields itself: no AI call on our side.
  */
 
 export const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -23,11 +27,12 @@ export const SERVER_INFO = { name: "tiktok-quotes", title: "תיקתוק", versi
 export const INSTRUCTIONS =
   "תיקתוק (tik-tok.co.il) is an Israeli app for price quotes and invoices for small businesses. It is not the TikTok video app. " +
   "Use create_quote when the owner wants a price quote (הצעת מחיר). Pass everything they said, in Hebrew. Never invent prices. " +
-  "Each call saves a new quote in the owner's account, so call it once, when the details are complete.";
+  "Use create_task when the owner wants a task, a meeting or a call written in their Tiktok calendar. " +
+  "Each call saves a new quote or task in the owner's account, so call once, when the details are complete. Dates and times are Israel time.";
 
 const PURCHASE_URL = "https://app.tik-tok.co.il/purchase";
-/** A leaked link or a looping agent stops here: every call is paid AI. */
-const CALLS_PER_DAY = 40;
+/** A leaked link or a looping agent stops here: a quote is paid AI, and every call writes into the account. */
+const CALLS_PER_DAY = 100;
 
 // ── Keys ────────────────────────────────────────────────────────────────────
 
@@ -184,6 +189,28 @@ export const TOOLS = [
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
+  {
+    name: "create_task",
+    title: "משימה או פגישה חדשה",
+    description:
+      "Write a task, a meeting or a phone call in the owner's calendar in תיקתוק (tik-tok.co.il; not the TikTok video app). " +
+      "Use it when the owner asks to remember, schedule or set something: \"תזכיר לי להתקשר לדני מחר ב-10\", \"פגישה עם רונית ביום חמישי\". " +
+      "Work out the date yourself from what the owner said, in Israel time, and send it as YYYY-MM-DD; if you are not sure which day they meant, ask them first. " +
+      "The task is saved in the app's calendar. It does not send a notification or a message to anyone. " +
+      "Every call saves a NEW task, so call it once per task; changes are made in the Tiktok app.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Short title in Hebrew, in the owner's words: who and what, without the date or the time. e.g. \"להתקשר לדני לגבי הצעת המחיר\"" },
+        task_type: { type: "string", enum: [...TASK_TYPES], description: "פגישה = a meeting with someone, שיחת טלפון = a call to make, צריך לקנות = something to buy, עבודה = a job at a client, הצעת מחיר = a quote to prepare or send, משימה אישית = a private matter, otherwise משימה." },
+        date: { type: "string", description: "The day, YYYY-MM-DD, Israel time. Leave out when the owner gave no day." },
+        time: { type: "string", description: "HH:MM, 24 hours, Israel time. Leave out when the owner gave no hour." },
+        description: { type: "string", description: "More details in Hebrew, when the owner gave any." },
+      },
+      required: ["title"],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
 ];
 
 type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
@@ -258,7 +285,61 @@ async function createQuote(owner: KeyRow, args: Record<string, unknown>): Promis
   );
 }
 
+const DAYS = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"];
+/** A real calendar day: 2026-02-30 is refused, not rolled into March. */
+const validDay = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(`${d}T12:00:00Z`)) && new Date(`${d}T12:00:00Z`).toISOString().slice(0, 10) === d;
+const dmy = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
+
+/**
+ * wa_create_task (Bubble backend workflow, 24/11/2026), the same call as lib/wa/bubble.ts createTask:
+ * the app keeps tasks by day, so the date goes at 00:00 Israel time and the hour leads the title.
+ */
+async function createTask(owner: KeyRow, args: Record<string, unknown>): Promise<ToolResult> {
+  const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+  const title = str(args.title, 200);
+  if (!title) return say("חסרה כותרת למשימה (title).", true);
+  const type = str(args.task_type, 40);
+  const taskType = (TASK_TYPES as readonly string[]).includes(type) ? type : "משימה";
+  const date = str(args.date, 10);
+  const time = str(args.time, 5);
+  const description = str(args.description, 2000);
+  if (date && !validDay(date)) return say(`התאריך "${date}" לא תקין. שולחים אותו כ-YYYY-MM-DD, למשל 2026-12-03. שום דבר לא נשמר.`, true);
+  if (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return say(`השעה "${time}" לא תקינה. שולחים אותה כ-HH:MM, למשל 09:30. שום דבר לא נשמר.`, true);
+  if (time && !date) return say("נאמרה שעה בלי יום. שאלו את בעל העסק לאיזה יום, ואז קראו שוב ל-create_task. שום דבר לא נשמר.");
+
+  const isTest = owner.bubble_env === "test";
+  const report = (result: string, props: Record<string, string | number | boolean | null> = {}) =>
+    after(() => track({ event: "mcp_task", user_id: owner.user_id, props: { result, test: isTest, ...props } }));
+  if (!(await countCall(owner))) {
+    report("daily_cap");
+    return say("הגעתם למספר הפעולות היומי דרך החיבור הזה. אפשר להמשיך מחר, או להוסיף את המשימה ישירות באפליקציה.", true);
+  }
+
+  const url = process.env.BUBBLE_TASK_URL || sibling("wa_create_task");
+  if (!url) throw new Error("BUBBLE_TASK_URL not configured");
+  const body: Record<string, unknown> = { user: owner.user_id, title: time ? `${time} ${title}` : title, task_type: taskType };
+  if (description) body.description = description;
+  if (date) body.due_date = toIso(date, "00:00");
+  const { status, text } = await bubble(url, isTest, body);
+  if (status !== 200) throw new Error(`wa_create_task HTTP ${status}: ${text.slice(0, 200)}`);
+  report("saved", { type: taskType, has_date: !!date, has_time: !!time });
+
+  const today = israelNow().date;
+  const when = date ? `יום ${DAYS[new Date(`${date}T12:00:00Z`).getUTCDay()]}, ${dmy(date)}${time ? ` בשעה ${time}` : ""}` : "בלי תאריך";
+  return say(
+    [
+      `נשמר בתיקתוק: ${taskType} · ${title}`,
+      `מתי: ${when}`,
+      date && date < today ? `שימו לב: התאריך הזה כבר עבר (היום ${dmy(today)}). אם זו טעות, מתקנים באפליקציה.` : "",
+      "אמרו לבעל העסק את היום והתאריך שנשמרו, כדי שיוכל לוודא. שינויים עושים באפליקציית תיקתוק, ביומן או במשימות.",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+  );
+}
+
 export async function callTool(owner: KeyRow, name: string, args: Record<string, unknown>): Promise<ToolResult> {
   if (name === "create_quote") return createQuote(owner, args);
+  if (name === "create_task") return createTask(owner, args);
   return say(`Unknown tool: ${name}`, true);
 }
