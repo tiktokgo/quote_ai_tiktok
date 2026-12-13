@@ -96,6 +96,34 @@ const WHATSAPP_NOTE =
   `כשהמשתמש עונה על שאלה שלך (שם לקוח, כתובת, טלפון, מחיר, מע״מ) — תמיד קרא ל-update_quote עם התשובה, גם אם היא רק שם ("לישראל יששכר" ← client.name). ` +
   `אם הוא לא רוצה למסור פרט (למשל "בלי כתובת") — אל תשאל עליו שוב.`;
 
+/**
+ * A quote with one total price ("3000 for the job", items without prices) gets a priced extra
+ * ("travel 50"): the model moves to per_item and the 3000 has no line to live on, so it is lost.
+ * Keep it: the old unpriced lines become one main line that carries the old total, and what
+ * they were goes into its description. Nothing changes when the model already kept the amount.
+ */
+export function keepTotal(current: Partial<QuoteV2>, update: QuoteUpdateV2): QuoteUpdateV2 {
+  const total = current.total ?? 0;
+  if (current.pricing_mode === "per_item" || total <= 0) return update;
+  if (update.pricing_mode !== "per_item" || !Array.isArray(update.items)) return update;
+  const before = new Set((current.items ?? []).map((it) => it.name.trim()));
+  const nameOf = (it: { name?: string } | undefined) => (it?.name ?? "").toString().trim();
+  const price = (it: { unit_price?: number } | undefined) => Number(it?.unit_price) || 0;
+  const old = update.items.filter((it) => before.has(nameOf(it)));
+  const added = update.items.filter((it) => !before.has(nameOf(it)));
+  if (!old.length || old.some((it) => price(it) > 0)) return update; // the user priced the lines himself
+  if (!added.some((it) => price(it) > 0)) return update;             // no price anywhere: the model will ask
+  if (added.some((it) => price(it) === total)) return update;        // the model already made a main line
+  const main = {
+    name: (current.title ?? "").trim() || nameOf(old[0]),
+    description: old.map(nameOf).filter(Boolean).join(", "),
+    quantity: 1,
+    unit_price: total,
+  };
+  console.log("[wa/ai] kept the total as a main line");
+  return { ...update, items: [main, ...added] };
+}
+
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 export type Suggestion = { name: string; description?: string };
 /** The quote kept in wa_sessions: the draft, plus the items last offered in the summary. */
@@ -210,6 +238,7 @@ export async function runTurn(openai: OpenAI, ctx: AIContext, history: ChatMessa
     delete update.suggested_items;
     const lastUser = [...history].reverse().find((m) => m.role === "user")?.content ?? "";
     update = guardUpdate(current, update, lastUser);
+    update = keepTotal(current, update);
     merged = mergeQuoteV2(current, update);
     // A quote with an amount but no items — ask once more, for items only.
     if (!merged.items?.length && ((merged.total ?? 0) > 0 || merged.title)) {
