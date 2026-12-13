@@ -54,6 +54,7 @@ export function formatSummary(q: WaQuote, aiText = ""): string {
     q.terms && `📄 תנאים: ${short(q.terms)}`,
   ].filter(Boolean) as string[];
   if (notes.length) lines.push("", ...notes);
+  if (q.images?.length) lines.push("", `📷 ${q.images.length === 1 ? "תמונה אחת מצורפת" : `${q.images.length} תמונות מצורפות`}`);
 
   // runTurn keeps this list in the same order, so "תוסיף 1 ו-3" means these numbers.
   if (q.suggested_items?.length) {

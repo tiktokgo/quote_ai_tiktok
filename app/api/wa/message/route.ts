@@ -13,6 +13,7 @@ import { isVoiceUrl, downloadVoice, fileKind } from "@/lib/wa/audio";
 import { routerMode, classify, isReceiptImage } from "@/lib/wa/router";
 import { burstCount, answeredRecently, firstInBurst, wonClaim } from "@/lib/wa/batch";
 import { extractTask, formatTask } from "@/lib/wa/task";
+import { storePhoto, MAX_QUOTE_PHOTOS } from "@/lib/wa/photo";
 import type { WaUser } from "@/lib/wa/bubble";
 
 // Transcription + up to 3 gpt-4o calls, after the response was sent. An expense waits ~15s for the rest of a burst (the first file is answered at once).
@@ -49,7 +50,11 @@ ${PURCHASE_URL()}`,
   cancelled: "ההצעה בוטלה. כדי להתחיל חדשה כתבו \"התחלה\".",
   expired: "ההצעה הזו כבר לא פתוחה. כדי להתחיל חדשה כתבו \"התחלה\".",
   error: "משהו השתבש אצלנו 😕 נסו שוב בעוד רגע.",
-  fileInQuote: "📎 קיבלתי קובץ, אבל באמצע הצעת מחיר אפשר רק לכתוב או להקליט.\nכדי לשמור את הקובץ כהוצאה, כתבו \"הוצאה\" ושלחו אותו שוב.",
+  fileInQuote: "📎 קיבלתי קובץ, אבל להצעת מחיר אפשר לצרף רק תמונות.\nכדי לשמור את הקובץ כהוצאה, סיימו קודם את ההצעה (\"שמור\" או \"ביטול\") ושלחו אותו שוב.",
+  photoAdded: (n: number) => `📷 התמונה נוספה להצעה (${n} מתוך ${MAX_QUOTE_PHOTOS}).`,
+  photoFull: `📷 בהצעה כבר יש ${MAX_QUOTE_PHOTOS} תמונות, וזה המקסימום. את התמונה הזו לא הוספתי.`,
+  photoType: "📷 לא הצלחתי לקרוא את התמונה. נסו לשלוח אותה שוב כתמונה רגילה (לא כקובץ).",
+  photoSize: "📷 התמונה גדולה מדי. נסו לשלוח אותה כתמונה רגילה ולא כקובץ.",
   // Router (WA_ROUTER_MODE=on)
   choice: "לא הייתי בטוח מה צריך 🙂 להכין הצעת מחיר, או להעביר לנציג?",
   human: "👤 העברתי לנציג, נחזור אליך כאן בהקדם.",
@@ -282,7 +287,11 @@ async function handle(contactId: string, incoming: Msg | null) {
       const turn = await runTurn(openai, ctx, session.messages, session.quote);
       cost += turn.cost;
       session.messages.push({ role: "assistant", content: turn.text });
-      session.quote = turn.quote;
+      // Photos are not the AI's to change, and one may have arrived while it was thinking: keep what is stored now.
+      const before = session.quote.images ?? [];
+      const now = before.length || session.messages.length > 2 ? (await loadSession(contactId, user.userId).catch(() => null))?.quote.images ?? [] : [];
+      const images = [...new Set([...before, ...now])].slice(0, MAX_QUOTE_PHOTOS);
+      session.quote = images.length ? { ...turn.quote, images } : turn.quote;
       await saveSession(session);
       const hasQuote = !!session.quote.items?.length;
       // "איפה ההצעה?" / "שלח לי את ההצעה": show the summary again (with its buttons) even with no change.
@@ -479,10 +488,35 @@ async function handle(contactId: string, incoming: Msg | null) {
     if (!user.canContinue) return overLimit();
     if (msg.action === "assist" || msg.action === "human") return report({ result: "stale_button" });
 
-    // An image or PDF in the middle of a quote: don't try to transcribe it.
+    // A photo in the middle of a quote joins the quote (same `images` the /v2 page sends). A PDF does not.
     if (msg.fileUrl && !msg.text && !msg.action) {
-      await reply(contactId, T.fileInQuote);
-      return report({ result: "file_in_quote" });
+      if (fileKind(msg.fileUrl) !== "image") {
+        await reply(contactId, T.fileInQuote);
+        return report({ result: "file_in_quote" });
+      }
+      speak = true;
+      if ((session.quote.images?.length ?? 0) >= MAX_QUOTE_PHOTOS) { await reply(contactId, T.photoFull); return report({ result: "photo_full" }); }
+      const stored = await storePhoto(msg.fileUrl, user.userId);
+      if (!stored.ok) { await reply(contactId, stored.why === "size" ? T.photoSize : T.photoType); return report({ result: "photo_rejected", why: stored.why }); }
+      // Several photos sent together arrive as parallel requests, each with its own copy of the session:
+      // add to what is stored now, and check after a moment that another request did not write over it.
+      let n = 0;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const fresh = await loadSession(contactId, user.userId);
+        if (!fresh || fresh.quote.task) return report({ result: "photo_no_session" });
+        const images = fresh.quote.images ?? [];
+        n = images.length;
+        if (images.includes(stored.url)) { if (attempt) break; }
+        else {
+          if (images.length >= MAX_QUOTE_PHOTOS) { await reply(contactId, T.photoFull); return report({ result: "photo_full" }); }
+          fresh.quote = { ...fresh.quote, images: [...images, stored.url] };
+          n = images.length + 1;
+          await saveSession(fresh);
+        }
+        await new Promise((r) => setTimeout(r, 250 + Math.floor(Math.random() * 400)));
+      }
+      await reply(contactId, T.photoAdded(n));
+      return report({ result: "photo_added", n });
     }
 
     if (msg.action === "save") {
