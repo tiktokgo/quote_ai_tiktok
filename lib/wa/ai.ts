@@ -120,12 +120,14 @@ export interface TurnResult {
   flags: { forced: boolean; refilled: boolean };
 }
 
-export async function runTurn(openai: OpenAI, ctx: AIContext, history: ChatMessage[], draft: WaQuote): Promise<TurnResult> {
+/** channelNote: extra rules for a channel other than WhatsApp (the MCP connector). Without it nothing changes. */
+export async function runTurn(openai: OpenAI, ctx: AIContext, history: ChatMessage[], draft: WaQuote, channelNote?: string): Promise<TurnResult> {
   const { suggested_items: offered = [], ...current } = draft;
   const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
     { role: "system", content: buildSystemPromptV2(ctx) },
     { role: "system", content: WHATSAPP_NOTE },
   ];
+  if (channelNote) messages.push({ role: "system", content: channelNote });
   if (offered.length) {
     messages.push({
       role: "system",

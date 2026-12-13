@@ -216,6 +216,15 @@ async function saveQuote(quote: Partial<QuoteV2>, userId: string, isTest: boolea
 
 // ── The tool ────────────────────────────────────────────────────────────────
 
+/** Rules for quotes that come through the connector: saved at once, with no summary for the owner to fix. */
+const MCP_NOTE =
+  "## ערוץ: חיבור Claude / ChatGPT. ההנחיות כאן גוברות על ההנחיה לגבי פריט יחיד\n" +
+  "ההצעה נשמרת מיד, בלי סיכום ובלי שאלות חוזרות.\n" +
+  "גם כשנאמר מחיר אחד כולל (total): פצל את העבודה ל-2 עד 5 פריטים. כל שלב עבודה הוא פריט נפרד, עם name קצר ו-description של שורה אחת שמפרטת מה כלול בו. במצב total ה-unit_price הוא 0.\n" +
+  "פריט יחיד עם תיאור ארוך רק כשהעבודה היא באמת פעולה אחת שאין מה לפצל בה.\n" +
+  "פרט רק שלבים שנאמרו או שהם חלק מובן מאליו מהעבודה. אל תוסיף עבודות שלא התבקשו.\n" +
+  "מה שאינו שלב עבודה (מי מספק חומרים, מה לא כלול, תנאים מיוחדים) כתוב ב-comments ולא ב-items ולא ב-description.";
+
 export const TOOLS = [
   {
     name: "create_quote",
@@ -296,7 +305,7 @@ async function createQuote(owner: KeyRow, args: Record<string, unknown>): Promis
 
     // The function lives 60 seconds (route.ts): no silent retries, and no call that outlasts it.
     const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, timeout: 20000, maxRetries: 0 });
-    const turn = await runTurn(openai, { company_name: user.companyName, industry: user.industry, user_id: userId }, [{ role: "user", content: description }], {});
+    const turn = await runTurn(openai, { company_name: user.companyName, industry: user.industry, user_id: userId }, [{ role: "user", content: description }], {}, MCP_NOTE);
     cost = turn.cost;
     // suggested_items are offers the owner never asked for: they stay out of a quote nobody reviews here.
     const { suggested_items: _offers, pending: _pending, task: _task, ...draft } = turn.quote;
