@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import jwt from "jsonwebtoken";
 import { after } from "next/server";
 import OpenAI from "openai";
-import { runTurn } from "@/lib/wa/ai";
+import { ITEMS_RULE, runTurn } from "@/lib/wa/ai";
 import { buildPerItemPayload, buildTotalPayload, computeTotals, formatILS, formatQty, toBubbleTest } from "@/lib/v2/quote";
 import { track } from "@/lib/v2/track";
 import { TASK_TYPES, israelNow, toIso } from "@/lib/wa/task";
@@ -218,12 +218,9 @@ async function saveQuote(quote: Partial<QuoteV2>, userId: string, isTest: boolea
 
 /** Rules for quotes that come through the connector: saved at once, with no summary for the owner to fix. */
 const MCP_NOTE =
-  "## ערוץ: חיבור Claude / ChatGPT. ההנחיות כאן גוברות על ההנחיה לגבי פריט יחיד\n" +
+  "## ערוץ: חיבור Claude / ChatGPT\n" +
   "ההצעה נשמרת מיד, בלי סיכום ובלי שאלות חוזרות.\n" +
-  "גם כשנאמר מחיר אחד כולל (total): פצל את העבודה ל-2 עד 5 פריטים. כל שלב עבודה הוא פריט נפרד, עם name קצר ו-description של שורה אחת שמפרטת מה כלול בו. במצב total ה-unit_price הוא 0.\n" +
-  "פריט יחיד עם תיאור ארוך רק כשהעבודה היא באמת פעולה אחת שאין מה לפצל בה.\n" +
-  "פרט רק שלבים שנאמרו או שהם חלק מובן מאליו מהעבודה. אל תוסיף עבודות שלא התבקשו.\n" +
-  "מה שאינו שלב עבודה (מי מספק חומרים, מה לא כלול, תנאים מיוחדים) כתוב ב-comments ולא ב-items ולא ב-description.";
+  ITEMS_RULE;
 
 export const TOOLS = [
   {
