@@ -14,6 +14,7 @@ import { routerMode, classify, isReceiptImage } from "@/lib/wa/router";
 import { burstCount, answeredRecently, firstInBurst, wonClaim } from "@/lib/wa/batch";
 import { extractTask, formatTask } from "@/lib/wa/task";
 import { storePhoto, MAX_QUOTE_PHOTOS } from "@/lib/wa/photo";
+import { waLog } from "@/lib/wa/log";
 import type { WaUser } from "@/lib/wa/bubble";
 
 // Transcription + up to 3 gpt-4o calls, after the response was sent. An expense waits ~15s for the rest of a burst (the first file is answered at once).
@@ -203,7 +204,9 @@ async function handle(contactId: string, incoming: Msg | null) {
   const report = (props: Record<string, string | number | boolean | null>) => {
     const c = cost;
     cost = 0; // an expense reports twice (saved, then replied): count the cost once
-    return track({ event: "wa_message", user_id: userId, session_id: `wa:${contactId}`, cost_usd: c || undefined, props: { ...props, voice: !!msg.audioUrl, file: !!msg.fileUrl, action: msg.action || null } });
+    // The same row (no content) also closes the turn in the conversation log, for known users only.
+    const noted = userId ? waLog({ contact_id: contactId, user_id: userId, direction: "note", result: String(props.result ?? ""), body: JSON.stringify(props) }) : Promise.resolve();
+    return Promise.all([track({ event: "wa_message", user_id: userId, session_id: `wa:${contactId}`, cost_usd: c || undefined, props: { ...props, voice: !!msg.audioUrl, file: !!msg.fileUrl, action: msg.action || null } }), noted]).then(() => undefined);
   };
   // With the router on, ManyChat sends us every message, not only after "התחלה".
   // Then "no account" and "upgrade" answer only quote actions, not every support question.
@@ -270,6 +273,10 @@ async function handle(contactId: string, incoming: Msg | null) {
       return report({ result: "no_account_silent", router: mode });
     }
     userId = user.userId;
+    // What came in, for the conversation log. A voice note is logged in hear(), once it is transcribed.
+    if (msg.action) await waLog({ contact_id: contactId, user_id: userId, direction: "in", kind: "action", body: msg.action });
+    else if (msg.fileUrl) await waLog({ contact_id: contactId, user_id: userId, direction: "in", kind: "file", body: fileKind(msg.fileUrl) ?? "file" });
+    else if (msg.text) await waLog({ contact_id: contactId, user_id: userId, direction: "in", kind: "text", body: msg.text });
     const overLimit = async () => { await reply(contactId, T.upgrade); await endConversation(contactId); return report({ result: "over_limit" }); };
     if (!user.canContinue && (quoteOnly || msg.action === "start")) return overLimit();
 
@@ -280,6 +287,7 @@ async function handle(contactId: string, incoming: Msg | null) {
         const t = await transcribeWithUsage(openai, await downloadVoice(msg.audioUrl), user.industry || undefined);
         cost += costUsd("gpt-4o-transcribe", t.usage) ?? 0;
         said = [said, t.text].filter(Boolean).join("\n");
+        await waLog({ contact_id: contactId, user_id: user.userId, direction: "in", kind: "voice", body: t.text || "[nothing heard]" });
       }
       return said;
     };
@@ -334,6 +342,8 @@ async function handle(contactId: string, incoming: Msg | null) {
       const images = [...new Set([...(session.quote.images ?? []), ...(now.quote.images ?? [])])].slice(0, MAX_QUOTE_PHOTOS);
       session.quote = images.length ? { ...turn.quote, images } : turn.quote;
       await saveSession(session);
+      // What the AI wrote and the draft it left: the summary the user gets is built from these.
+      await waLog({ contact_id: contactId, user_id: user.userId, direction: "note", kind: "ai", result: turn.updated ? "updated" : "no_change", body: turn.text, quote: JSON.stringify(session.quote) });
       const hasQuote = !!session.quote.items?.length;
       // "איפה ההצעה?" / "שלח לי את ההצעה": show the summary again (with its buttons) even with no change.
       const asked = SHOW_WORDS.test([...session.messages].reverse().find((m) => m.role === "user")?.content ?? "");

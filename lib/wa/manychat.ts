@@ -10,6 +10,8 @@
  * Buttons and wording live in ManyChat, so they can change without a deploy.
  */
 
+import { waLog } from "@/lib/wa/log";
+
 const API = "https://api.manychat.com/fb";
 const REPLY_FIELD = "wa_quote_reply";
 const MODE_FIELD = "wa_quote_mode";
@@ -66,6 +68,7 @@ export async function reply(contactId: string, text: string, kind: ReplyKind = "
     field_value: text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}…` : text,
   });
   await call("/sending/sendFlow", { subscriber_id, flow_ns: flow });
+  await waLog({ contact_id: contactId, direction: "out", kind, body: text });
 }
 
 /**
