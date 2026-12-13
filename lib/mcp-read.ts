@@ -135,6 +135,7 @@ export const READ_TOOLS = [
         status: { type: "string", enum: [...QUOTE_STATUSES], description: "Only quotes in this status. לקוח (חתם) = signed. שלחתי - צריך לעקוב = sent, waiting for the client." },
         client: { type: "string", description: "Only quotes of the client whose name contains this text (Hebrew, as the owner said it)." },
         limit: { type: "number", description: "How many, 1-20. Default 15." },
+        templates: { type: "boolean", description: "true = list the owner's saved templates (תבניות שמורות) instead of quotes. Use it when they ask for a quote \"from a template\" or which templates they have." },
       },
     },
     annotations: READ_ONLY,
@@ -228,7 +229,29 @@ async function leadConstraint(client: string, company: string, isTest: boolean):
   return { key: "Related To Lead", constraint_type: "in", value: leads.map((l) => str(l._id)) };
 }
 
+/** The owner's saved templates (estimates marked saved_template? = yes), newest first. Not limited to the last year. */
+async function templatesOf(company: string, isTest: boolean): Promise<Row[]> {
+  const rows = await rowsOfCompany("estimates", company, isTest, [{ key: "saved_template?", constraint_type: "equals", value: true }], {
+    sort: "Created Date",
+    descending: true,
+    limit: 50,
+  });
+  return rows.filter((q) => q["saved_template?"] === true);
+}
+const templateName = (q: Row) => text(q.saved_template_name, 100) || quoteTitle(q);
+
+async function listTemplates(company: string, isTest: boolean): Promise<string> {
+  const rows = (await templatesOf(company, isTest)).slice(0, MAX_LIST);
+  if (!rows.length) return "אין תבניות שמורות בחשבון. תבנית שומרים מתוך הצעת מחיר באפליקציית תיקתוק.";
+  return [
+    `${rows.length} תבניות שמורות:`,
+    ...rows.map((q) => [`תבנית "${templateName(q)}"`, quoteTitle(q) !== templateName(q) ? quoteTitle(q) : "", quoteAmount(q)].filter(Boolean).join(" · ")),
+    "כדי ליצור הצעה מתבנית: duplicate_quote עם template (שם התבנית בדיוק כמו שהוא כתוב כאן) ועם client.",
+  ].join("\n");
+}
+
 async function listQuotes(company: string, isTest: boolean, args: Row): Promise<string> {
+  if (args.templates === true) return listTemplates(company, isTest);
   const extra: Constraint[] = [];
   const status = str(args.status);
   if (status) {
@@ -423,17 +446,37 @@ export async function resolveDuplicate(
   numberArg: unknown,
   clientArg: unknown,
   choiceArg: unknown,
+  templateArg?: unknown,
 ): Promise<string | { quoteId: string; number: string; title: string; leadId?: string; clientName: string; newClient: boolean }> {
   const number = str(numberArg).replace(/^#/, "");
   const client = text(clientArg, 80);
   const choice = choiceArg === "same" || choiceArg === "new" ? choiceArg : null;
-  if (!number) return "חסר מספר ההצעה שמשכפלים (number). שום דבר לא נשמר.";
+  const template = text(templateArg, 100);
+  if (!number && !template) return "חסר מה משכפלים: מספר הצעה (number) או שם תבנית (template). שום דבר לא נשמר.";
   if (client.length < 2) return "חסר שם הלקוח שההצעה החדשה מיועדת לו (client). שום דבר לא נשמר.";
   const company = await companyOf(userId, isTest);
   if (!company) return "לחשבון של הקישור הזה אין עסק רשום בתיקתוק. שום דבר לא נשמר.";
-  const [q] = await rowsOfCompany("estimates", company, isTest, [{ key: "Estimate number", constraint_type: "equals", value: number }], { limit: 1 });
-  if (!q || !str(q._id)) return `לא נמצאה הצעה מספר ${number} בחשבון הזה. שום דבר לא נשמר.`;
-  const base = { quoteId: str(q._id), number, title: quoteTitle(q) };
+  let q: Row | undefined;
+  if (number) {
+    [q] = await rowsOfCompany("estimates", company, isTest, [{ key: "Estimate number", constraint_type: "equals", value: number }], { limit: 1 });
+    if (!q || !str(q._id)) return `לא נמצאה הצעה מספר ${number} בחשבון הזה. שום דבר לא נשמר.`;
+  } else {
+    const all = await templatesOf(company, isTest);
+    const exactT = all.filter((t) => templateName(t) === template);
+    const near = exactT.length ? exactT : all.filter((t) => templateName(t).includes(template));
+    if (near.length !== 1) {
+      const names = (near.length ? near : all).slice(0, MAX_LIST).map((t) => `• ${templateName(t)}`);
+      return [
+        near.length ? `יש כמה תבניות שמתאימות ל"${template}", ולכן שום דבר לא נשמר:` : `לא נמצאה תבנית בשם "${template}". שום דבר לא נשמר.${names.length ? " התבניות שבחשבון:" : " אין תבניות שמורות בחשבון."}`,
+        ...names,
+        names.length ? "שאלו את בעל העסק לאיזו תבנית הכוונה, וקראו שוב עם השם בדיוק כמו שהוא כתוב כאן." : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+    }
+    q = near[0];
+  }
+  const base = { quoteId: str(q._id), number: number || `תבנית "${templateName(q)}"`, title: quoteTitle(q) };
 
   const leads = await findLeads(client, company, isTest);
   if (!leads.length || choice === "new") return { ...base, clientName: client, newClient: true };
