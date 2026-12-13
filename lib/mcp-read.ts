@@ -207,10 +207,13 @@ const isDay = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date
 const plusDays = (d: string, n: number) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
 const quoteTitle = (q: Row) => text(q.Estimate_new_name, 100) || text(q.estimate_name, 100) || "בלי כותרת";
+/** With VAT on the quote (Tax is set): the total and the price before it. Without: the price, said to be without VAT. */
 const quoteAmount = (q: Row) => {
-  const withVat = money(q.totaSumWithVat);
-  const base = money(q["Total price"]) || money(q.total_price_internal_use);
-  return withVat ? `${withVat} כולל מע"מ` : base;
+  const base = num(q["Total price"]) ?? num(q.total_price_internal_use);
+  const withVat = num(q.totaSumWithVat);
+  if ((num(q.Tax) ?? 0) > 0 && withVat !== null) return `${formatILS(withVat)} כולל מע"מ${base !== null && base !== withVat ? ` (${formatILS(base)} לפני מע"מ)` : ""}`;
+  const price = base ?? withVat;
+  return price === null ? "" : `${formatILS(price)}, בלי מע"מ`;
 };
 
 /** The owner's page of a quote: the same address create_quote returns. */
@@ -258,7 +261,17 @@ async function listQuotes(company: string, isTest: boolean, args: Row): Promise<
       .filter(Boolean)
       .join(" · ");
   });
-  return [`${rows.length} הצעות מחיר, מהחדשה לישנה:`, ...lines, "לפרטים מלאים של הצעה אחת: get_quote עם המספר שלה."].join("\n");
+  const clients = new Set(rows.map((q) => str(q["Related To Lead"])).filter(Boolean)).size;
+  return [
+    `${rows.length} הצעות מחיר, מהחדשה לישנה:`,
+    ...lines,
+    client && rows.length > 1
+      ? `שימו לב: יש ${rows.length} הצעות${clients > 1 ? ` של ${clients} לקוחות שונים` : ""} שמתאימות ל"${client}". אל תבחרו אחת בעצמכם: הציגו אותן לבעל העסק ושאלו לאיזו הכוונה.`
+      : "",
+    "לפרטים מלאים של הצעה אחת: get_quote עם המספר שלה.",
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 async function getQuote(company: string, isTest: boolean, args: Row): Promise<string> {
@@ -391,18 +404,29 @@ export async function readTool(name: string, userId: string, isTest: boolean, ar
   return `Unknown tool: ${name}`;
 }
 
+/** Enough to tell two clients apart without handing out the phone: its last digits, and where they are. */
+const leadHint = (l: Row): string => {
+  const digits = str(l["phone number (L)"]).replace(/\D/g, "");
+  const place = text(l.City, 60) || text(l["address  (L)"], 80);
+  return [leadName(l) || "בלי שם", digits.length >= 4 ? `טלפון שמסתיים ב-${digits.slice(-4)}` : "בלי טלפון", place].filter(Boolean).join(" · ");
+};
+
 /**
  * For duplicate_quote: the quote to copy and the client it is for, both looked up inside the user's company.
  * A string = stop with this answer (nothing was written).
+ * A client with that name already in the account is never reused or doubled silently: the first call comes back
+ * with a question for the owner, and the copy is made only when the call says "same" or "new".
  */
 export async function resolveDuplicate(
   userId: string,
   isTest: boolean,
   numberArg: unknown,
   clientArg: unknown,
+  choiceArg: unknown,
 ): Promise<string | { quoteId: string; number: string; title: string; leadId?: string; clientName: string; newClient: boolean }> {
   const number = str(numberArg).replace(/^#/, "");
   const client = text(clientArg, 80);
+  const choice = choiceArg === "same" || choiceArg === "new" ? choiceArg : null;
   if (!number) return "חסר מספר ההצעה שמשכפלים (number). שום דבר לא נשמר.";
   if (client.length < 2) return "חסר שם הלקוח שההצעה החדשה מיועדת לו (client). שום דבר לא נשמר.";
   const company = await companyOf(userId, isTest);
@@ -412,13 +436,18 @@ export async function resolveDuplicate(
   const base = { quoteId: str(q._id), number, title: quoteTitle(q) };
 
   const leads = await findLeads(client, company, isTest);
+  if (!leads.length || choice === "new") return { ...base, clientName: client, newClient: true };
+  const shown = leads.slice(0, MAX_CONTACTS).map((l) => `• ${leadHint(l)}`);
+  if (!choice) {
+    return [
+      leads.length === 1 ? `בחשבון כבר יש לקוח שמתאים ל"${client}", ולכן עוד לא נשמר שום דבר:` : `בחשבון כבר יש לקוחות שמתאימים ל"${client}", ולכן עוד לא נשמר שום דבר:`,
+      ...shown,
+      "שאלו את בעל העסק: ההצעה מיועדת ללקוח הקיים הזה, או ללקוח חדש עם שם דומה? הציגו לו את הפרטים שלמעלה כדי שיזהה.",
+      `אחרי התשובה שלו קראו שוב ל-duplicate_quote עם existing_client: "same" (ועם client בדיוק כמו שהשם כתוב כאן) או "new". אל תחליטו במקומו.`,
+    ].join("\n");
+  }
   const exact = leads.filter((l) => leadName(l) === client);
   const chosen = exact.length === 1 ? exact[0] : leads.length === 1 ? leads[0] : null;
   if (chosen) return { ...base, leadId: str(chosen._id), clientName: leadName(chosen) || client, newClient: false };
-  if (!leads.length) return { ...base, clientName: client, newClient: true };
-  return [
-    `יש ${leads.length > MAX_CONTACTS ? "כמה" : leads.length} לקוחות ששמם מכיל "${client}", ולכן שום דבר לא נשמר:`,
-    ...leads.slice(0, MAX_CONTACTS).map((l) => `• ${leadName(l) || "בלי שם"}${text(l.City, 60) ? `, ${text(l.City, 60)}` : ""}`),
-    "שאלו את בעל העסק לאיזה מהם הכוונה, וקראו שוב עם השם המלא בדיוק כמו שהוא כתוב כאן. אם זה לקוח חדש לגמרי, בקשו שם שמבדיל אותו.",
-  ].join("\n");
+  return [`יש כמה לקוחות שמתאימים ל"${client}", ולכן שום דבר לא נשמר:`, ...shown, "שאלו את בעל העסק לאיזה מהם הכוונה, וקראו שוב עם השם המלא בדיוק כמו שהוא כתוב כאן."].join("\n");
 }

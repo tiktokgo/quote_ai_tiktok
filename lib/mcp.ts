@@ -305,14 +305,16 @@ export const TOOLS = [
     title: "שכפול הצעת מחיר",
     description:
       "Make an exact copy of one of the owner's existing quotes in תיקתוק, for another client (or the same one): same line items, prices, notes and terms, as a new quote with its own number. " +
-      "Use it for \"תעשה ליוסי הצעה כמו זו של דוד\". First find the quote to copy with list_quotes and tell the owner which one you found (number, title, client); copy only after it is clear which quote they mean. " +
-      "A client who already exists in the account is reused, not created again; if several clients match the name, nothing is saved and you are told to ask. " +
+      "Use it for \"תעשה ליוסי הצעה כמו זו של דוד\". Before every copy call list_quotes again (with the client's name when they named one): a list from earlier in the conversation may be out of date. " +
+      "If exactly one quote matches, say which one you are copying (number, title, client) and go on. If several match (several quotes of that client, or several clients with a similar name), show them and ask which one; never choose yourself. " +
+      "When the account already has a client with that name, the first call saves nothing and comes back with that client's details: show them to the owner and ask whether the quote is for that same client or for a new one, then call again with existing_client. Never set existing_client before the owner answered. " +
       "Every call saves a NEW quote, so call it once. It cannot change the copy: changes are made in the Tiktok app.",
     inputSchema: {
       type: "object",
       properties: {
         number: { type: "string", description: "The number of the quote to copy (the # from list_quotes), e.g. 11008" },
         client: { type: "string", description: "The client the new quote is for, in Hebrew, as the owner said it: full name when possible." },
+        existing_client: { type: "string", enum: ["same", "new"], description: "Only after the owner answered the question about a client that already exists: same = use that existing client, new = create a new client with this name. Leave out on the first call." },
       },
       required: ["number", "client"],
     },
@@ -491,7 +493,7 @@ async function duplicateQuote(owner: KeyRow, args: Record<string, unknown>): Pro
       report("over_limit");
       return say(`נגמרו המסמכים החינמיים בחשבון תיקתוק, ולכן ההצעה לא שוכפלה. כדי להמשיך ללא הגבלה: ${PURCHASE_URL}`, true);
     }
-    found = await resolveDuplicate(userId, isTest, args.number, args.client);
+    found = await resolveDuplicate(userId, isTest, args.number, args.client, args.existing_client);
   } catch (err) {
     console.error("[mcp] before duplicate:", err instanceof Error ? err.message : err);
     report("failed_before_save");
@@ -555,7 +557,43 @@ async function read(owner: KeyRow, name: string, args: Record<string, unknown>):
   }
 }
 
+/**
+ * The log Amit reads while the connector is new: what each call asked for and what it was told.
+ * Supabase table `mcp_log` (tiktok-hq/docs/snippets/mcp_keys.sql). Unlike v2_events it holds content
+ * (client names, the answer text), so it is kept apart and its rows are short-lived. A failure to write
+ * the log never reaches the caller.
+ */
+async function logCall(row: { user_id: string; bubble_env: string; tool: string; args: string; result: string; is_error: boolean; ms: number }): Promise<void> {
+  try {
+    await supabase("mcp_log", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(row) });
+  } catch { /* the log is best effort */ }
+}
+
 export async function callTool(owner: KeyRow, name: string, args: Record<string, unknown>): Promise<ToolResult> {
+  const started = Date.now();
+  let out: ToolResult | undefined;
+  let thrown = "";
+  try {
+    out = await runTool(owner, name, args);
+    return out;
+  } catch (err) {
+    thrown = err instanceof Error ? err.message : String(err);
+    throw err;
+  } finally {
+    const row = {
+      user_id: owner.user_id,
+      bubble_env: owner.bubble_env === "test" ? "test" : "live",
+      tool: name.slice(0, 40),
+      args: JSON.stringify(args ?? {}).slice(0, 4000),
+      result: (out ? out.content.map((c) => c.text).join("\n") : `[failed] ${thrown}`).slice(0, 4000),
+      is_error: !out || !!out.isError,
+      ms: Date.now() - started,
+    };
+    after(() => logCall(row));
+  }
+}
+
+async function runTool(owner: KeyRow, name: string, args: Record<string, unknown>): Promise<ToolResult> {
   const scopes = scopesOf(owner);
   if (name === "create_quote" || name === "create_task" || name === "duplicate_quote") {
     if (!scopes.create) return say(`יצירת הצעות ומשימות כבויה בחיבור הזה, ולכן שום דבר לא נשמר. ${SWITCH_HINT}`, true);
