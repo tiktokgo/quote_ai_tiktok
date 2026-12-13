@@ -187,8 +187,12 @@ async function lookupUser(userId: string, isTest: boolean): Promise<{ companyNam
   };
 }
 
-/** Same workflows and payloads as /api/v2/approve-quote, with source "mcp". */
-async function saveQuote(quote: Partial<QuoteV2>, userId: string, isTest: boolean): Promise<{ quoteId: string; url?: string }> {
+/**
+ * Same workflows and payloads as /api/v2/approve-quote, with source "mcp".
+ * url = the owner's page (edit and preview). readyUrl = the client's page, when Bubble sends it:
+ * an optional `ready_url` key next to `quote_id` in the workflow's "Return data from API", holding the full address.
+ */
+async function saveQuote(quote: Partial<QuoteV2>, userId: string, isTest: boolean): Promise<{ quoteId: string; url?: string; readyUrl?: string }> {
   const base = process.env.BUBBLE_WEBHOOK_URL;
   if (!base) throw new Error("BUBBLE_WEBHOOK_URL not configured");
   const perItem = quote.pricing_mode === "per_item";
@@ -197,13 +201,17 @@ async function saveQuote(quote: Partial<QuoteV2>, userId: string, isTest: boolea
   const { status, text } = await bubble(url, isTest, payload);
   if (status !== 200) throw new Error(`save HTTP ${status}: ${text.slice(0, 200)}`);
   let quoteId: string | undefined;
+  let ready: unknown;
   try {
     const j = JSON.parse(text);
     quoteId = j.quote_id ?? j.response?.quote_id;
+    ready = j.ready_url ?? j.response?.ready_url;
   } catch { /* below */ }
   if (!quoteId) throw new Error("save: no quote_id");
   const redirectBase = process.env.NEXT_PUBLIC_REDIRECT_BASE ?? "";
-  return { quoteId, url: redirectBase ? (isTest ? toBubbleTest(redirectBase) : redirectBase) + quoteId : undefined };
+  // Only a whole web address is passed on; anything else (empty, a bare id) is left out rather than shown broken.
+  const readyUrl = typeof ready === "string" && /^https?:\/\/\S+$/.test(ready.trim()) ? ready.trim() : undefined;
+  return { quoteId, url: redirectBase ? (isTest ? toBubbleTest(redirectBase) : redirectBase) + quoteId : undefined, readyUrl };
 }
 
 // ── The tool ────────────────────────────────────────────────────────────────
@@ -221,7 +229,7 @@ export const TOOLS = [
       "Then call with what they chose. If they say to save it as it is, do that. " +
       "Every call saves a NEW quote, so call it once, when the details are complete; later changes are made in the Tiktok app. " +
       "The quote is saved as a draft that the owner reviews and sends to the client from the app. " +
-      "The result includes a link to that draft: always show it to the owner as a link.",
+      "The result includes a link to that draft, for the owner to edit and preview, and sometimes a second link to the finished quote, the one the owner passes on to their client: always show every link in the result to the owner as a link, and say which is which.",
     inputSchema: {
       type: "object",
       properties: {
@@ -339,8 +347,11 @@ async function createQuote(owner: KeyRow, args: Record<string, unknown>): Promis
         : `סה"כ: ${formatILS(totals.beforeVat)} (בלי תוספת מע"מ)`,
       totals.missingPrices ? `${totals.missingPrices === 1 ? "פריט אחד נשמר" : `${totals.missingPrices} פריטים נשמרו`} בלי מחיר. את המחיר משלימים באפליקציה.` : "",
       saved.url
-        ? `קישור לטיוטה, לעבור עליה ולשלוח ללקוח (הציגו אותו לבעל העסק כקישור): ${saved.url}`
+        ? saved.readyUrl
+          ? `קישור לעריכה ולתצוגה מקדימה, לבעל העסק בלבד (הציגו אותו כקישור): ${saved.url}`
+          : `קישור לטיוטה, לעבור עליה ולשלוח ללקוח (הציגו אותו לבעל העסק כקישור): ${saved.url}`
         : "ההצעה מחכה באפליקציית תיקתוק. שם עוברים עליה ושולחים ללקוח.",
+      saved.readyUrl ? `קישור להצעה המוכנה, זה שמעבירים ללקוח (הציגו גם אותו כקישור): ${saved.readyUrl}` : "",
       "שינויים בהצעה הזו עושים באפליקציה. קריאה נוספת ל-create_quote תיצור הצעה חדשה.",
     ]
       .filter(Boolean)
