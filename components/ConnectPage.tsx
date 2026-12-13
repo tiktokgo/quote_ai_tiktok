@@ -11,7 +11,15 @@ interface Props {
   token: string;
 }
 
-type Status = { connected: boolean; createdAt: string | null; lastUsedAt: string | null };
+type Scopes = { create: boolean; read: boolean; invoices: boolean };
+type Status = { connected: boolean; createdAt: string | null; lastUsedAt: string | null; scopes: Scopes };
+const DEFAULT_SCOPES: Scopes = { create: true, read: true, invoices: false };
+
+/** What the link may do. Issuing invoices is not here yet: it gets its own switch, off, when it is built. */
+const SWITCHES: { key: "create" | "read"; label: string; hint: string }[] = [
+  { key: "create", label: "יצירת הצעות מחיר ומשימות", hint: "ה-AI יכול לשמור הצעות, משימות ופגישות בחשבון." },
+  { key: "read", label: "קריאת מידע מהחשבון", hint: "ה-AI יכול לראות הצעות, אנשי קשר, משימות ומסמכים שהופקו." },
+];
 
 const C = { dark: "#06001F", blue: "#0066FE", yellow: "#FFBB4A", bg: "#F0F6FF", line: "#D6E4FF", muted: "#5B6478", red: "#C62828" };
 
@@ -40,11 +48,11 @@ export default function ConnectPage({ token }: Props) {
   const [confirm, setConfirm] = useState<"new" | "off" | null>(null);
   const linkBox = useRef<HTMLInputElement>(null);
 
-  const call = useCallback(async (method: "GET" | "POST" | "DELETE") => {
+  const call = useCallback(async (method: "GET" | "POST" | "DELETE" | "PATCH", body?: Partial<Scopes>) => {
     const res = await fetch("/api/mcp-key", {
       method,
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      ...(method === "POST" ? { body: "{}" } : {}),
+      ...(method === "POST" ? { body: "{}" } : method === "PATCH" ? { body: JSON.stringify(body ?? {}) } : {}),
     });
     const j = (await res.json().catch(() => ({}))) as { ok?: boolean; link?: string } & Partial<Status>;
     if (!res.ok || !j.ok) throw new Error("failed");
@@ -53,7 +61,7 @@ export default function ConnectPage({ token }: Props) {
 
   useEffect(() => {
     call("GET")
-      .then((j) => setStatus({ connected: !!j.connected, createdAt: j.createdAt ?? null, lastUsedAt: j.lastUsedAt ?? null }))
+      .then((j) => setStatus({ connected: !!j.connected, createdAt: j.createdAt ?? null, lastUsedAt: j.lastUsedAt ?? null, scopes: j.scopes ?? DEFAULT_SCOPES }))
       .catch(() => setError(true));
   }, [call]);
 
@@ -63,13 +71,31 @@ export default function ConnectPage({ token }: Props) {
       if (what === "new") {
         const j = await call("POST");
         setLink(j.link ?? "");
-        setStatus({ connected: true, createdAt: new Date().toISOString(), lastUsedAt: null });
+        setStatus((s) => ({ connected: true, createdAt: new Date().toISOString(), lastUsedAt: null, scopes: s?.scopes ?? DEFAULT_SCOPES }));
       } else {
         await call("DELETE");
         setLink("");
-        setStatus({ connected: false, createdAt: null, lastUsedAt: null });
+        setStatus((s) => ({ connected: false, createdAt: null, lastUsedAt: null, scopes: s?.scopes ?? DEFAULT_SCOPES }));
       }
     } catch {
+      setError(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** A switch moves at once and goes back if the save failed. */
+  const flip = async (key: "create" | "read") => {
+    if (!status || busy) return;
+    const before = status.scopes;
+    const next = { ...before, [key]: !before[key] };
+    setBusy(true); setError(false);
+    setStatus({ ...status, scopes: next });
+    try {
+      const j = await call("PATCH", { [key]: next[key] });
+      setStatus((s) => (s ? { ...s, scopes: j.scopes ?? next } : s));
+    } catch {
+      setStatus((s) => (s ? { ...s, scopes: before } : s));
       setError(true);
     } finally {
       setBusy(false);
@@ -134,6 +160,27 @@ export default function ConnectPage({ token }: Props) {
             </div>
           )}
 
+          {status?.connected && (
+            <div style={{ marginTop: 18, paddingTop: 16, borderTop: `1px solid ${C.line}`, display: "grid", gap: 12 }}>
+              <p style={{ fontSize: 14, fontWeight: 600, color: C.dark }}>מה מותר לקישור לעשות</p>
+              {SWITCHES.map((s) => {
+                const on = status.scopes[s.key];
+                return (
+                  <label key={s.key} style={{ display: "flex", alignItems: "center", gap: 12, cursor: busy ? "default" : "pointer" }}>
+                    <button type="button" role="switch" aria-checked={on} aria-label={s.label} disabled={busy} onClick={() => flip(s.key)}
+                      style={{ flex: "none", width: 44, height: 26, borderRadius: 13, border: 0, padding: 3, background: on ? C.blue : "#C5CCDA", cursor: "inherit", display: "flex", justifyContent: on ? "flex-start" : "flex-end" }}>
+                      <span style={{ width: 20, height: 20, borderRadius: 10, background: "#fff", display: "block" }} />
+                    </button>
+                    <span style={{ display: "grid", gap: 2 }}>
+                      <span style={{ fontSize: 15, color: C.dark }}>{s.label}</span>
+                      <span style={{ fontSize: 13, color: C.muted }}>{s.hint}</span>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+
           {confirm && (
             <div style={{ marginTop: 14, padding: 14, borderRadius: 12, background: "#FFF7E6", border: `1px solid ${C.yellow}` }}>
               <p style={{ fontSize: 14, lineHeight: 1.6, color: C.dark, marginBottom: 10 }}>
@@ -150,8 +197,8 @@ export default function ConnectPage({ token }: Props) {
 
           {error && <p role="alert" style={{ marginTop: 12, fontSize: 14, color: C.red }}>לא הצליח. נסו שוב.</p>}
 
-          <p style={{ marginTop: 14, fontSize: 13, lineHeight: 1.6, color: C.muted }}>
-            הקישור הוא כמו סיסמה: מי שמחזיק בו יכול ליצור הצעות מחיר ומשימות בחשבון שלכם. אל תשתפו אותו, ואם הוא הגיע למישהו אחר צרו קישור חדש.
+          <p role="note" style={{ marginTop: 16, padding: "12px 14px", borderRadius: 12, background: "#FDECEC", border: `1px solid ${C.red}`, fontSize: 14, lineHeight: 1.6, fontWeight: 500, color: C.red }}>
+            הקישור הוא כמו סיסמה. מי שמחזיק בו יכול לעשות בחשבון שלכם את מה שמסומן למעלה, כולל לראות פרטי לקוחות. אל תשתפו אותו עם אף אחד. אם הוא הגיע למישהו אחר, צרו קישור חדש מיד.
           </p>
         </section>
       </div>
