@@ -98,7 +98,7 @@ ${PURCHASE_URL()}`,
 const SAVE_WORDS = /^(שמור|לשמור|שמירה|אישור|מאשר|מאשרת)[.!]?$/;
 const CANCEL_WORDS = /^(ביטול|בטל|לבטל)[.!]?$/;
 /** A new quote request ("תכין לי הצעת מחיר ל...", "צריך הצעה חדשה") — not an edit of the open draft. */
-const NEW_QUOTE_WORDS = /^(תכין|תכיני|תכינו|הכן|תיצור|צור|תעשה|תוציא|תפיק|אני צריך|צריך|בוא נכין|נכין)(\s.{0,25})?\sהצע(ה|ת)/;
+const NEW_QUOTE_WORDS = /^(תכין|תכיני|תכינו|הכן|תיצור|צור|תעשה|תוציא|תפיק|אני צריך|צריך|בוא נכין|נכין)(\s.{0,25})?\sהצע(ה|ת)|^(.{0,15}\s)?הצע(ה|ת מחיר) חדשה?(?![א-ת])/;
 /** A message that is only a greeting: the one place the monthly "what can I do here" menu fits. */
 const GREETING = /^((היי|הי|שלום|אהלן|הלו|בוקר טוב|ערב טוב|צהריים טובים|מה נשמע|מה קורה|מה שלומך|hi|hello|hey)[\s!.,?🙂😊👋]*){1,3}$/iu;
 /** Asking to see the open quote again. */
