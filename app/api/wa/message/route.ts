@@ -37,6 +37,9 @@ const MENU_EVERY_MS = 30 * 24 * 3600 * 1000;
 /** An open task draft takes corrections for this long; after it a free message is routed anew. */
 const TASK_IDLE_MS = 30 * 60 * 1000;
 
+/** How long a message waits for the next one of the same burst before the AI answers. */
+const BURST_WAIT_MS = Math.max(0, Number(process.env.WA_BURST_WAIT_MS ?? 2500) || 0);
+
 const T = {
   start: "🎤 ספרו לי על הצעת המחיר: למי, מה העבודה וכמה זה עולה. אפשר לכתוב או להקליט.",
   noAccount: () => `כדי ליצור הצעת מחיר מוואטסאפ צריך משתמש בתיקתוק, עם מספר הטלפון הזה.\nפותחים כאן, בחינם: ${SIGNUP_URL()}`,
@@ -59,7 +62,8 @@ ${PURCHASE_URL()}`,
   choice: "לא הייתי בטוח מה צריך 🙂 להכין הצעת מחיר, או להעביר לנציג?",
   human: "👤 העברתי לנציג, נחזור אליך כאן בהקדם.",
   assistStale: "🙂 כתבו או הקליטו מה צריך, למשל \"תכין לי הצעה ל...\", ואני על זה.",
-  sendFile: "📎 שלחו כאן תמונה או PDF של הקבלה, ואני אוסיף אותה להוצאות.",
+  // "קבלה" / "חשבונית" with no file is often a request to issue one for a client (found 2026-12-09), so say both.
+  sendFile: "📎 כדי להוסיף הוצאה: שלחו כאן תמונה או PDF של הקבלה, ואני אוסיף אותה להוצאות.\n\nרציתם להפיק קבלה או חשבונית ללקוח? את זה עושים באפליקציה של תיקתוק, מכאן אני עוד לא מפיק מסמכים.",
   expenseFirst: "✅ התקבל! אפשר לשלוח עוד, גם כמה ביחד 📎",
   expenseTotal: (n: number) => `✅ סה״כ התקבלו ${n} קבצים`,
   expenseLimit: `ניצלת את 5 המסמכים החינמיים. כדי להמשיך להוסיף הוצאות מוואטסאפ, אפשר לשדרג את המנוי באפליקציה של תיקתוק או דרך הקישור הבא:
@@ -280,17 +284,54 @@ async function handle(contactId: string, incoming: Msg | null) {
       return said;
     };
 
+    /**
+     * People write one request as several short messages ("... תוספת נסיעה 50", then "שח"). Each message is its own
+     * request here, with its own copy of the session, and an AI turn takes seconds: the turn that saved last
+     * erased what the other built (found 2026-12-09: a finished summary lost its items to a turn that saw only "של").
+     * So: the message is first written into the stored session, then waits a moment. Only the last message of
+     * the burst answers, on all of them together. null = a newer message answers for this one.
+     * opening = this message opens a new conversation (the stored session, if any, is replaced).
+     */
+    const joinBurst = async (session: WaSession, opening: boolean): Promise<WaSession | null> => {
+      const mine = session.messages[session.messages.length - 1];
+      const base = session.messages.length - 1;
+      const isMine = (x?: { role: string; content: string }) => !!x && x.role === "user" && x.content === mine.content;
+      const holds = (s: WaSession) => s.messages.slice(s.messages.length >= 30 ? -4 : Math.min(base, s.messages.length)).some(isMine);
+      const began = Date.now();
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (attempt === 0 && opening) await saveSession(session);
+        else {
+          const stored = await loadSession(contactId, user.userId);
+          if (!stored) return null; // saved or cancelled a moment ago
+          if (!holds(stored)) { stored.messages.push(mine); await saveSession(stored); }
+          else if (attempt) break;
+        }
+        await new Promise((r) => setTimeout(r, 150 + Math.floor(Math.random() * 250)));
+      }
+      await new Promise((r) => setTimeout(r, Math.max(0, BURST_WAIT_MS - (Date.now() - began))));
+      const stored = await loadSession(contactId, user.userId);
+      return stored && isMine(stored.messages[stored.messages.length - 1]) ? stored : null;
+    };
+    /** After the AI answered: the stored session as it is now, or null when a message arrived meanwhile (it will answer). */
+    const stillLast = async (session: WaSession): Promise<WaSession | null> => {
+      const now = await loadSession(contactId, user.userId);
+      return now && now.messages.length === session.messages.length && now.messages[now.messages.length - 1]?.content === session.messages[session.messages.length - 1]?.content ? now : null;
+    };
+    const merged = (extra: Record<string, string | number | null>, why: string) => { speak = false; return report({ result: "merged", why, ...extra }); };
+
     /** One AI quote turn on session.messages (the user's message is already the last one) and the reply. */
-    const quoteTurn = async (session: WaSession, extra: Record<string, string | number | null> = {}) => {
+    const quoteTurn = async (given: WaSession, extra: Record<string, string | number | null> = {}, opening = false) => {
       speak = true;
+      const session = await joinBurst(given, opening);
+      if (!session) return merged(extra, "newer_message");
       const ctx = { company_name: user.companyName || "העסק", industry: user.industry || "כללי", user_id: user.userId };
       const turn = await runTurn(openai, ctx, session.messages, session.quote);
       cost += turn.cost;
+      const now = await stillLast(session);
+      if (!now) return merged(extra, "during_ai");
       session.messages.push({ role: "assistant", content: turn.text });
       // Photos are not the AI's to change, and one may have arrived while it was thinking: keep what is stored now.
-      const before = session.quote.images ?? [];
-      const now = before.length || session.messages.length > 2 ? (await loadSession(contactId, user.userId).catch(() => null))?.quote.images ?? [] : [];
-      const images = [...new Set([...before, ...now])].slice(0, MAX_QUOTE_PHOTOS);
+      const images = [...new Set([...(session.quote.images ?? []), ...(now.quote.images ?? [])])].slice(0, MAX_QUOTE_PHOTOS);
       session.quote = images.length ? { ...turn.quote, images } : turn.quote;
       await saveSession(session);
       const hasQuote = !!session.quote.items?.length;
@@ -303,10 +344,13 @@ async function handle(contactId: string, incoming: Msg | null) {
     };
 
     /** A task / meeting draft from all the user's messages so far, and its summary with [לשמור] / [ביטול]. */
-    const taskTurn = async (session: WaSession, extra: Record<string, string | number | null> = {}) => {
+    const taskTurn = async (given: WaSession, extra: Record<string, string | number | null> = {}, opening = false) => {
       speak = true;
+      const session = await joinBurst(given, opening);
+      if (!session) return merged(extra, "newer_message");
       const r = await extractTask(openai, session.messages);
       cost += r.cost;
+      if (!(await stillLast(session))) return merged(extra, "during_ai");
       session.quote = { task: r.task };
       await saveSession(session);
       await reply(contactId, formatTask(r.task, hasTaskFlow()), "task");
@@ -358,11 +402,19 @@ async function handle(contactId: string, incoming: Msg | null) {
       const c = await classify(openai, said);
       cost += c.cost;
       const props = { route: c.route, confidence: Math.round(c.confidence * 100) / 100, router: "on" };
+      // While this message was being read, an earlier one may have opened a quote or a task: then this is its next line.
+      if (c.route !== "quote" && c.route !== "task") {
+        const opened = await loadSession(contactId, user.userId);
+        if (opened && !opened.quote.pending) {
+          opened.messages.push({ role: "user", content: said });
+          return opened.quote.task ? taskTurn(opened, { ...props, why: "joined" }) : quoteTurn(opened, { ...props, why: "joined" });
+        }
+      }
 
       if (c.route === "quote") {
         if (!user.canContinue) return overLimit();
         await startConversation(contactId);
-        return quoteTurn({ contact_id: contactId, user_id: user.userId, messages: [{ role: "user", content: said }], quote: {} }, props);
+        return quoteTurn({ contact_id: contactId, user_id: user.userId, messages: [{ role: "user", content: said }], quote: {} }, props, true);
       }
       if (c.route === "expense") {
         speak = true;
@@ -373,7 +425,7 @@ async function handle(contactId: string, incoming: Msg | null) {
       if (c.route === "task") {
         // Same as a quote: the conversation stays open (⏳) until save or cancel.
         await startConversation(contactId);
-        return taskTurn({ contact_id: contactId, user_id: user.userId, messages: [{ role: "user", content: said }], quote: {} }, props);
+        return taskTurn({ contact_id: contactId, user_id: user.userId, messages: [{ role: "user", content: said }], quote: {} }, props, true);
       }
       if (c.route === "unsure" && hasChoiceFlow()) {
         // The message waits in a "pending" session until a button is pressed.
@@ -428,7 +480,7 @@ async function handle(contactId: string, incoming: Msg | null) {
         if (!user.canContinue) { await deleteSession(contactId); return overLimit(); }
         session.quote = {};
         await startConversation(contactId);
-        return await quoteTurn(session, { route: "quote", why: "button" });
+        return await quoteTurn(session, { route: "quote", why: "button" }, true);
       }
       // Anything else: forget the question and route the new message.
       await deleteSession(contactId);
@@ -535,7 +587,7 @@ async function handle(contactId: string, incoming: Msg | null) {
     if (session.quote.items?.length && NEW_QUOTE_WORDS.test(said.trim())) {
       const old = session.quote.title || "הקודמת";
       await reply(contactId, T.newQuote(old));
-      return await quoteTurn({ contact_id: contactId, user_id: user.userId, messages: [{ role: "user", content: said }], quote: {} }, { why: "new_quote" });
+      return await quoteTurn({ contact_id: contactId, user_id: user.userId, messages: [{ role: "user", content: said }], quote: {} }, { why: "new_quote" }, true);
     }
     session.messages.push({ role: "user", content: said });
     return await quoteTurn(session);
