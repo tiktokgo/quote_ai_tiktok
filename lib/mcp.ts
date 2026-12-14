@@ -143,9 +143,16 @@ export async function setScopes(userId: string, scopes: Partial<Scopes>): Promis
   if (!res.ok) throw new Error(`mcp_keys scopes HTTP ${res.status}: ${(await res.text().catch(() => "")).slice(0, 200)}`);
 }
 
+/**
+ * Disconnect. The row stays, with a key_hash no key can have, so the link is dead but the owner's switches
+ * and today's counts are kept: deleting the row turned "reading off" back on at the next connect, and
+ * disconnect + connect was a way around the daily caps.
+ */
+const OFF = "off:";
+export const isConnected = (row: KeyRow | null | undefined): boolean => !!row && !String((row as { key_hash?: unknown }).key_hash ?? "").startsWith(OFF);
 export async function removeKey(userId: string): Promise<void> {
-  const res = await supabase(`mcp_keys?user_id=eq.${enc(userId)}`, { method: "DELETE" });
-  if (!res.ok) throw new Error(`mcp_keys delete HTTP ${res.status}`);
+  const res = await supabase(`mcp_keys?user_id=eq.${enc(userId)}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ key_hash: OFF + hashKey(newKey()), last_used_at: null }) });
+  if (!res.ok) throw new Error(`mcp_keys disconnect HTTP ${res.status}`);
 }
 
 const israelDay = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Jerusalem" });
@@ -497,7 +504,11 @@ async function duplicateQuote(owner: KeyRow, args: Record<string, unknown>): Pro
       report("over_limit");
       return say(`נגמרו המסמכים החינמיים בחשבון תיקתוק, ולכן ההצעה לא שוכפלה. כדי להמשיך ללא הגבלה: ${PURCHASE_URL}`, true);
     }
-    found = await resolveDuplicate(userId, isTest, args.number, args.client, args.existing_client, args.template);
+    // Names of clients and templates are the owner's data: shown only when reading is on, and each such answer
+    // counts as a read (otherwise 100 calls a day here would hand out 5 clients each, past the 30 reads a day).
+    let shown: boolean | undefined;
+    const mayShow = async () => (shown ??= scopesOf(owner).read && (await countCall(owner, "reads")));
+    found = await resolveDuplicate(userId, isTest, args.number, args.client, args.existing_client, args.template, mayShow);
   } catch (err) {
     console.error("[mcp] before duplicate:", err instanceof Error ? err.message : err);
     report("failed_before_save");

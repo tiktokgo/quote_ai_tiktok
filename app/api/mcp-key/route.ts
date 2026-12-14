@@ -1,4 +1,4 @@
-import { connectToken, keyOfUser, removeKey, replaceKey, scopesOf, setScopes } from "@/lib/mcp";
+import { connectToken, isConnected, keyOfUser, removeKey, replaceKey, scopesOf, setScopes } from "@/lib/mcp";
 
 /**
  * The owner's link for Claude or ChatGPT, managed from /connect.
@@ -25,7 +25,7 @@ export async function GET(req: Request) {
   if (!auth) return refuse();
   try {
     const row = await keyOfUser(auth.userId);
-    return Response.json({ ok: true, connected: !!row, createdAt: row?.created_at ?? null, lastUsedAt: row?.last_used_at ?? null, scopes: scopesOf(row) });
+    return Response.json({ ok: true, connected: isConnected(row), createdAt: isConnected(row) ? row?.created_at ?? null : null, lastUsedAt: isConnected(row) ? row?.last_used_at ?? null : null, scopes: scopesOf(row) });
   } catch (err) {
     return fail(err);
   }

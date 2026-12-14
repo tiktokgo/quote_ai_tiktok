@@ -168,7 +168,7 @@ export const READ_TOOLS = [
     name: "list_tasks",
     title: "המשימות שלי",
     description:
-      "The owner's tasks, meetings and calls in the תיקתוק calendar, between two days (Israel time). Default: today and the six days after it. Use it for \"מה יש לי היום?\", \"מה מחכה לי השבוע?\"." +
+      "The owner's tasks, meetings and calls in the תיקתוק calendar, between two days (Israel time). Default: today and the six days after it. Up to 31 days in one call, not older than 12 months. Use it for \"מה יש לי היום?\", \"מה מחכה לי השבוע?\"." +
       DATA_NOTE,
     inputSchema: {
       type: "object",
@@ -365,6 +365,9 @@ async function listTasks(company: string, isTest: boolean, args: Row): Promise<s
   if (!isDay(from)) return `התאריך "${from}" לא תקין. שולחים אותו כ-YYYY-MM-DD.`;
   const to = str(args.to) || plusDays(from, 6);
   if (!isDay(to) || to < from) return `התאריך "${to}" לא תקין, או שהוא לפני ${from}.`;
+  // Reading is not an export: a month at a time, and not further back than the other lists (12 months).
+  if (to > plusDays(from, MAX_TASK_DAYS - 1)) return `אפשר לבקש עד ${MAX_TASK_DAYS} ימים בכל פעם. בקשו טווח קצר יותר.`;
+  if (from < plusDays(israelNow().date, -365)) return "אפשר לראות משימות עד 12 חודשים אחורה. למשימות ישנות יותר נכנסים לאפליקציה.";
   // Tasks are kept at 00:00 Israel time of their day: from one second before the first day to the end of the last.
   const start = new Date(Date.parse(toIso(from, "00:00")) - 1000).toISOString();
   const end = toIso(plusDays(to, 1), "00:00");
@@ -376,14 +379,15 @@ async function listTasks(company: string, isTest: boolean, args: Row): Promise<s
       { key: "due date", constraint_type: "greater than", value: start },
       { key: "due date", constraint_type: "less than", value: end },
     ],
-    { sort: "due date", limit: 50 },
+    { sort: "due date", limit: MAX_TASK_ROWS },
   );
   const range = from === to ? day(toIso(from, "12:00")) : `${day(toIso(from, "12:00"))} עד ${day(toIso(to, "12:00"))}`;
   if (!rows.length) return `אין משימות בתאריכים ${range}.`;
   const lines = rows.map((t) =>
     [day(t["due date"]), text(t.title, 150) || "בלי כותרת", str(t["Task Type"]), str(t.Status) ? `סטטוס: ${str(t.Status)}` : "", text(t.description, 200)].filter(Boolean).join(" · "),
   );
-  return [`${rows.length} משימות, ${range} (שעה, אם נקבעה, מופיעה בתחילת הכותרת):`, ...lines].join("\n");
+  const more = rows.length >= MAX_TASK_ROWS ? [`מוצגות ${MAX_TASK_ROWS} המשימות הראשונות. לשאר בקשו טווח תאריכים קצר יותר.`] : [];
+  return [`${rows.length} משימות, ${range} (שעה, אם נקבעה, מופיעה בתחילת הכותרת):`, ...lines, ...more].join("\n");
 }
 
 async function listDocuments(company: string, isTest: boolean, args: Row): Promise<string> {
@@ -440,6 +444,11 @@ const leadHint = (l: Row): string => {
  * A client with that name already in the account is never reused or doubled silently: the first call comes back
  * with a question for the owner, and the copy is made only when the call says "same" or "new".
  */
+const HIDDEN = "הפרטים לא מוצגים כאן, כי קריאת מידע כבויה בחיבור הזה או שנוצלה להיום.";
+/** list_tasks: days in one call, and how far back. */
+const MAX_TASK_DAYS = 31;
+const MAX_TASK_ROWS = 50;
+
 export async function resolveDuplicate(
   userId: string,
   isTest: boolean,
@@ -447,6 +456,8 @@ export async function resolveDuplicate(
   clientArg: unknown,
   choiceArg: unknown,
   templateArg?: unknown,
+  /** May this answer show names of clients and templates? Asked only when it is about to. Default: yes. */
+  mayShow: () => Promise<boolean> = async () => true,
 ): Promise<string | { quoteId: string; number: string; title: string; leadId?: string; clientName: string; newClient: boolean }> {
   const number = str(numberArg).replace(/^#/, "");
   const client = text(clientArg, 80);
@@ -465,6 +476,11 @@ export async function resolveDuplicate(
     const exactT = all.filter((t) => templateName(t) === template);
     const near = exactT.length ? exactT : all.filter((t) => templateName(t).includes(template));
     if (near.length !== 1) {
+      if (!(await mayShow())) {
+        return near.length
+          ? `יש כמה תבניות שמתאימות ל"${template}", ולכן שום דבר לא נשמר. ${HIDDEN} בקשו מבעל העסק את שם התבנית המדויק.`
+          : `לא נמצאה תבנית בשם "${template}". שום דבר לא נשמר. ${HIDDEN} בקשו מבעל העסק את שם התבנית המדויק.`;
+      }
       const names = (near.length ? near : all).slice(0, MAX_LIST).map((t) => `• ${templateName(t)}`);
       return [
         near.length ? `יש כמה תבניות שמתאימות ל"${template}", ולכן שום דבר לא נשמר:` : `לא נמצאה תבנית בשם "${template}". שום דבר לא נשמר.${names.length ? " התבניות שבחשבון:" : " אין תבניות שמורות בחשבון."}`,
@@ -480,6 +496,18 @@ export async function resolveDuplicate(
 
   const leads = await findLeads(client, company, isTest);
   if (!leads.length || choice === "new") return { ...base, clientName: client, newClient: true };
+  const exact = leads.filter((l) => leadName(l) === client);
+  const chosen = exact.length === 1 ? exact[0] : leads.length === 1 ? leads[0] : null;
+  if (choice === "same" && chosen) return { ...base, leadId: str(chosen._id), clientName: leadName(chosen) || client, newClient: false };
+  if (!(await mayShow())) {
+    return choice
+      ? `יש כמה לקוחות שמתאימים ל"${client}", ולכן שום דבר לא נשמר. ${HIDDEN} בקשו מבעל העסק את השם המלא של הלקוח, בדיוק כמו שהוא רשום בתיקתוק, וקראו שוב.`
+      : [
+          `בחשבון כבר יש לקוח עם שם שמתאים ל"${client}", ולכן עוד לא נשמר שום דבר. ${HIDDEN}`,
+          "שאלו את בעל העסק: ההצעה מיועדת ללקוח הקיים, או ללקוח חדש עם שם דומה?",
+          `אחרי התשובה שלו קראו שוב ל-duplicate_quote עם existing_client: "same" (ועם client בשם המלא של הלקוח הקיים) או "new". אל תחליטו במקומו.`,
+        ].join("\n");
+  }
   const shown = leads.slice(0, MAX_CONTACTS).map((l) => `• ${leadHint(l)}`);
   if (!choice) {
     return [
@@ -489,8 +517,5 @@ export async function resolveDuplicate(
       `אחרי התשובה שלו קראו שוב ל-duplicate_quote עם existing_client: "same" (ועם client בדיוק כמו שהשם כתוב כאן) או "new". אל תחליטו במקומו.`,
     ].join("\n");
   }
-  const exact = leads.filter((l) => leadName(l) === client);
-  const chosen = exact.length === 1 ? exact[0] : leads.length === 1 ? leads[0] : null;
-  if (chosen) return { ...base, leadId: str(chosen._id), clientName: leadName(chosen) || client, newClient: false };
   return [`יש כמה לקוחות שמתאימים ל"${client}", ולכן שום דבר לא נשמר:`, ...shown, "שאלו את בעל העסק לאיזה מהם הכוונה, וקראו שוב עם השם המלא בדיוק כמו שהוא כתוב כאן."].join("\n");
 }
