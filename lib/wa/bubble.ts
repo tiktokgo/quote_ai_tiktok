@@ -51,8 +51,12 @@ export async function lookupUser(contactId: string): Promise<WaUser | null> {
   };
 }
 
-/** Same workflows and payloads as /api/v2/approve-quote. Returns the quote page URL. */
-export async function saveQuote(quote: Partial<QuoteV2>, userId: string): Promise<{ quoteId: string; url?: string }> {
+/**
+ * Same workflows and payloads as /api/v2/approve-quote.
+ * url = the owner's page (edit and preview). readyUrl = the client's page, when Bubble sends `ready_url`
+ * next to `quote_id` (same key the MCP connector reads, lib/mcp.ts).
+ */
+export async function saveQuote(quote: Partial<QuoteV2>, userId: string): Promise<{ quoteId: string; url?: string; readyUrl?: string }> {
   const base = process.env.BUBBLE_WEBHOOK_URL;
   if (!base) throw new Error("BUBBLE_WEBHOOK_URL not configured");
   const perItem = quote.pricing_mode === "per_item";
@@ -61,13 +65,17 @@ export async function saveQuote(quote: Partial<QuoteV2>, userId: string): Promis
   const { status, text } = await post(env(url), payload);
   if (status !== 200) throw new Error(`save HTTP ${status}: ${text.slice(0, 200)}`);
   let quoteId: string | undefined;
+  let ready: unknown;
   try {
     const j = JSON.parse(text);
     quoteId = j.quote_id ?? j.response?.quote_id;
+    ready = j.ready_url ?? j.response?.ready_url;
   } catch { /* ignore */ }
   if (!quoteId) throw new Error("save: no quote_id");
   const redirectBase = process.env.NEXT_PUBLIC_REDIRECT_BASE ?? "";
-  return { quoteId, url: redirectBase ? env(redirectBase) + quoteId : undefined };
+  // Only a whole web address is passed on; anything else (empty, a bare id) is left out rather than shown broken.
+  const readyUrl = typeof ready === "string" && /^https?:\/\/\S+$/.test(ready.trim()) ? ready.trim() : undefined;
+  return { quoteId, url: redirectBase ? env(redirectBase) + quoteId : undefined, readyUrl };
 }
 
 export type ExpenseResult = "ok" | "not_eligible" | "user_not_found";

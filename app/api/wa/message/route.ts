@@ -48,8 +48,11 @@ const T = {
 ${PURCHASE_URL()}`,
   noSpeech: "לא הצלחתי לשמוע את ההקלטה 🙈 אפשר לנסות שוב, או לכתוב.",
   nothingToSave: "עוד אין הצעה לשמור. ספרו לי למי ההצעה ומה העבודה.",
-  saved: (url?: string) =>
-    `✅ הצעת המחיר נשמרה כטיוטה בתיקתוק.${url ? `\nלצפייה, עריכה ושליחה ללקוח:\n${url}` : ""}\n\n` +
+  // With the client's link (ready_url from Bubble) there are two links; without it, the one message as before.
+  saved: (url?: string, readyUrl?: string) =>
+    (url && readyUrl
+      ? `✅ הצעת המחיר נשמרה בתיקתוק.\n\nלעריכה ולתצוגה מקדימה (רק לך):\n${url}\n\nהקישור להצעה המוכנה, להעביר ללקוח:\n${readyUrl}\n\n`
+      : `✅ הצעת המחיר נשמרה כטיוטה בתיקתוק.${url ? `\nלצפייה, עריכה ושליחה ללקוח:\n${url}` : ""}\n\n`) +
     (hasSavedFlow() ? "רוצים להכין עוד הצעה? 👇" : "רוצים להכין עוד הצעה? כתבו \"התחלה\"."),
   cancelled: "ההצעה בוטלה. כדי להתחיל חדשה כתבו \"התחלה\".",
   expired: "ההצעה הזו כבר לא פתוחה. כדי להתחיל חדשה כתבו \"התחלה\".",
@@ -585,7 +588,7 @@ async function handle(contactId: string, incoming: Msg | null) {
       if (!session.quote.items?.length) { await reply(contactId, T.nothingToSave); return report({ result: "nothing_to_save" }); }
       const saved = await saveQuote(session.quote, user.userId);
       await deleteSession(contactId);
-      await reply(contactId, T.saved(saved.url), "saved");
+      await reply(contactId, T.saved(saved.url, saved.readyUrl), "saved");
       await endConversation(contactId);
       return report({ result: "saved", mode: session.quote.pricing_mode ?? null, items: session.quote.items.length });
     }

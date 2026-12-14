@@ -2,10 +2,10 @@ import type { TaskDraft } from "./task";
 import OpenAI from "openai";
 import { buildSystemPromptV2 } from "@/lib/v2/systemPrompt";
 import { guardUpdate } from "@/lib/v2/guard";
-import { UNITS, mergeQuoteV2, computeTotals } from "@/lib/v2/quote";
+import { UNITS, mergeQuoteV2, computeTotals, exVat } from "@/lib/v2/quote";
 import { costUsd } from "@/lib/v2/track";
 import type { AIContext } from "@/lib/verifyToken";
-import type { QuoteV2, QuoteUpdateV2 } from "@/lib/v2/quote";
+import type { QuoteV2, QuoteUpdateV2, QuoteItemV2 } from "@/lib/v2/quote";
 
 /**
  * One AI turn for the WhatsApp quote chat. Same model, prompt, guard and merge as
@@ -97,31 +97,83 @@ const WHATSAPP_NOTE =
   `אם הוא לא רוצה למסור פרט (למשל "בלי כתובת") — אל תשאל עליו שוב.`;
 
 /**
- * A quote with one total price ("3000 for the job", items without prices) gets a priced extra
- * ("travel 50"): the model moves to per_item and the 3000 has no line to live on, so it is lost.
- * Keep it: the old unpriced lines become one main line that carries the old total, and what
- * they were goes into its description. Nothing changes when the model already kept the amount.
+ * A quote with one total price ("3000 for the job", lines without prices) gets a priced extra
+ * ("travel 50"). The 3000 has no line to live on, so it must get one: the work becomes one main
+ * line that carries the total, and the lines it replaces go into its description.
+ * Decided by the amounts, not by what the model happened to send. The model may:
+ *  - move to per_item and keep the old lines at 0 (the total would be lost),
+ *  - merge the old lines into one line by itself (the guard would then throw its items away),
+ *  - forget to change pricing_mode (the extra would be dropped without a word).
+ * Returns null when there is nothing to keep, or when the user priced the lines himself.
  */
-export function keepTotal(current: Partial<QuoteV2>, update: QuoteUpdateV2): QuoteUpdateV2 {
+type Plan = { main: { name: string; description: string; quantity: number; unit_price: number }; extras: Partial<QuoteItemV2>[]; saidTotal: boolean };
+
+function planMainLine(current: Partial<QuoteV2>, update: QuoteUpdateV2, lastUser: string): Plan | null {
   const total = current.total ?? 0;
-  if (current.pricing_mode === "per_item" || total <= 0) return update;
-  if (update.pricing_mode !== "per_item" || !Array.isArray(update.items)) return update;
-  const before = new Set((current.items ?? []).map((it) => it.name.trim()));
+  if (current.pricing_mode === "per_item" || total <= 0 || !Array.isArray(update.items)) return null;
   const nameOf = (it: { name?: string } | undefined) => (it?.name ?? "").toString().trim();
   const price = (it: { unit_price?: number } | undefined) => Number(it?.unit_price) || 0;
-  const old = update.items.filter((it) => before.has(nameOf(it)));
-  const added = update.items.filter((it) => !before.has(nameOf(it)));
-  if (!old.length || old.some((it) => price(it) > 0)) return update; // the user priced the lines himself
-  if (!added.some((it) => price(it) > 0)) return update;             // no price anywhere: the model will ask
-  if (added.some((it) => price(it) === total)) return update;        // the model already made a main line
+  const oldNames = (current.items ?? []).map(nameOf).filter(Boolean);
+  const before = new Set(oldNames);
+  const items = update.items.filter((it) => nameOf(it));
+  const old = items.filter((it) => before.has(nameOf(it)));
+  const added = items.filter((it) => !before.has(nameOf(it)));
+  if (old.some((it) => price(it) > 0)) return null;        // the user priced the existing lines himself
+  let priced = added.filter((it) => price(it) > 0);
+  if (!priced.length) return null;                          // no new money in this message
+
+  const sum = (list: typeof priced) => list.reduce((s, it) => s + price(it) * (Number(it.quantity) > 0 ? Number(it.quantity) : 1), 0);
+  const said = Number(update.total);
+  const newTotal = Number.isFinite(said) && said > 0 && said !== total;
+  // Still one total price and the model changed it itself ("3050") — nothing is lost.
+  if (update.pricing_mode !== "per_item" && newTotal) return null;
+
+  // A line the model made to carry the total — not an extra. A real extra that happens to cost
+  // the same ("הובלה 3000") is told apart by the number appearing in what the user wrote.
+  const title = (current.title ?? "").trim();
+  const userSaidTotal = lastUser.replace(/[,\s]/g, "").includes(String(total));
+  const carrier = priced.find((it) => price(it) === total && (nameOf(it) === title || !userSaidTotal));
+  if (carrier) priced = priced.filter((it) => it !== carrier);
+  const unpriced = added.filter((it) => price(it) === 0);
+  // Every old line replaced by priced lines and none carries the total: the user re-priced the job.
+  if (!old.length && oldNames.length && !carrier && !unpriced.length) return null;
+  if (!priced.length) return null;                          // only the model's main line, no extra
+
+  const base = newTotal && said !== total + sum(priced) ? said : total;
   const main = {
-    name: (current.title ?? "").trim() || nameOf(old[0]),
-    description: old.map(nameOf).filter(Boolean).join(", "),
+    name: title || nameOf(carrier) || oldNames[0] || "עבודה",
+    description: oldNames.join(", "),
     quantity: 1,
-    unit_price: total,
+    unit_price: base,
   };
+  // New lines without a price stay as lines only when the old lines were kept as they were;
+  // when the model rewrote the list they are the old work under new names.
+  return { main, extras: old.length ? added.filter((it) => it !== carrier) : priced, saidTotal: base !== total };
+}
+
+/** The guard, plus keeping the total (above). One function so both always run in the right order. */
+export function safeUpdate(current: Partial<QuoteV2>, raw: QuoteUpdateV2, lastUser: string): QuoteUpdateV2 {
+  const plan = planMainLine(current, raw, lastUser);
+  const update = guardUpdate(current, raw, lastUser);
+  if (!plan) {
+    // The guard threw the items away but the move to another pricing mode stayed: lines at 0, total gone.
+    if (Array.isArray(raw.items) && update.items === undefined && update.pricing_mode && update.pricing_mode !== (current.pricing_mode ?? "total")) {
+      delete update.pricing_mode;
+    }
+    return update;
+  }
+  let { main, extras } = plan;
+  if (update.price_includes_vat) {
+    // Only what was said in this message includes VAT. The total already in the quote is before VAT
+    // and must not be converted again — so convert here and do not leave it to the merge.
+    extras = extras.map((it) => ({ ...it, unit_price: exVat(Number(it.unit_price) || 0) }));
+    if (plan.saidTotal) main = { ...main, unit_price: exVat(main.unit_price) };
+    delete update.price_includes_vat;
+    update.has_tax = true;
+  }
+  delete update.total;
   console.log("[wa/ai] kept the total as a main line");
-  return { ...update, items: [main, ...added] };
+  return { ...update, pricing_mode: "per_item", items: [main, ...extras] };
 }
 
 export type ChatMessage = { role: "user" | "assistant"; content: string };
@@ -237,8 +289,7 @@ export async function runTurn(openai: OpenAI, ctx: AIContext, history: ChatMessa
     if (Array.isArray(update.suggested_items) && update.suggested_items.length) suggestions = update.suggested_items;
     delete update.suggested_items;
     const lastUser = [...history].reverse().find((m) => m.role === "user")?.content ?? "";
-    update = guardUpdate(current, update, lastUser);
-    update = keepTotal(current, update);
+    update = safeUpdate(current, update, lastUser);
     merged = mergeQuoteV2(current, update);
     // A quote with an amount but no items — ask once more, for items only.
     if (!merged.items?.length && ((merged.total ?? 0) > 0 || merged.title)) {
