@@ -38,6 +38,16 @@ const MENU_EVERY_MS = 30 * 24 * 3600 * 1000;
 /** An open task draft takes corrections for this long; after it a free message is routed anew. */
 const TASK_IDLE_MS = 30 * 60 * 1000;
 
+/**
+ * An open quote draft takes edits for this long. After it a new message is most likely about
+ * something else (a quote written at 8:00, a receipt sent at 18:00), so it is routed anew and the
+ * draft is closed. Router "on" only: without the router a message outside a quote gets no answer.
+ * The save button of the old summary answers "not open any more".
+ */
+const QUOTE_IDLE_MS = Math.max(60_000, Number(process.env.WA_QUOTE_IDLE_MS ?? 2 * 3600 * 1000) || 2 * 3600 * 1000);
+/** Receipts waiting for an answer in one draft. */
+const MAX_ASK_FILES = 10;
+
 /** How long a message waits for the next one of the same burst before the AI answers. */
 const BURST_WAIT_MS = Math.max(0, Number(process.env.WA_BURST_WAIT_MS ?? 2500) || 0);
 
@@ -58,6 +68,9 @@ ${PURCHASE_URL()}`,
   expired: "ההצעה הזו כבר לא פתוחה. כדי להתחיל חדשה כתבו \"התחלה\".",
   error: "משהו השתבש אצלנו 😕 נסו שוב בעוד רגע.",
   fileInQuote: "📎 קיבלתי קובץ, אבל להצעת מחיר אפשר לצרף רק תמונות.\nכדי לשמור את הקובץ כהוצאה, סיימו קודם את ההצעה (\"שמור\" או \"ביטול\") ושלחו אותו שוב.",
+  // A receipt-looking image while a quote is open: ask, never guess (an invoice in a client's quote, or a job photo in the expenses).
+  fileAsk: (n: number) => `🧾 ${n > 1 ? "התמונות נראות" : "התמונה נראית"} כמו קבלה או חשבונית, ויש הצעת מחיר פתוחה.\nמה לעשות ${n > 1 ? "איתן" : "איתה"}?\n\n*1* - לשמור כהוצאה\n*2* - לצרף להצעת המחיר`,
+  askExpense: (n: number) => `✅ ${n > 1 ? `${n} קבצים נשמרו כהוצאות` : "נשמר כהוצאה"}. הצעת המחיר עדיין פתוחה.`,
   photoAdded: (n: number) => `📷 התמונה נוספה להצעה (${n} מתוך ${MAX_QUOTE_PHOTOS}).`,
   photoFull: `📷 בהצעה כבר יש ${MAX_QUOTE_PHOTOS} תמונות, וזה המקסימום. את התמונה הזו לא הוספתי.`,
   photoType: "📷 לא הצלחתי לקרוא את התמונה. נסו לשלוח אותה שוב כתמונה רגילה (לא כקובץ).",
@@ -107,6 +120,9 @@ const NEW_QUOTE_WORDS = /^(תכין|תכיני|תכינו|הכן|תיצור|צו
 const GREETING = /^((היי|הי|שלום|אהלן|הלו|בוקר טוב|ערב טוב|צהריים טובים|מה נשמע|מה קורה|מה שלומך|hi|hello|hey)[\s!.,?🙂😊👋]*){1,3}$/iu;
 /** Asking to see the open quote again. */
 const SHOW_WORDS = /(איפה|תראה|תראי|שלח|תשלח|לשלוח|לראות|הראה).{0,20}הצעה|^(איפה|ההצעה)\??$/;
+/** Answers to T.fileAsk. */
+const AS_EXPENSE = /^(1|הוצאה|כהוצאה|לשמור כהוצאה|הוצאות)[.!]?$/;
+const AS_PHOTO = /^(2|להצעה|לצרף|לצרף להצעה|לצרף להצעת המחיר|הצעה)[.!]?$/;
 const ACTIONS = ["start", "save", "cancel", "message", "assist", "human"];
 interface Body {
   contact_id?: unknown;
@@ -508,6 +524,13 @@ async function handle(contactId: string, incoming: Msg | null) {
       session = null;
     }
 
+    // A quote draft left for QUOTE_IDLE_MS: the new message is routed as a new request. Its buttons still work.
+    if (session && !session.quote.task && !msg.action && mode === "on" && idle > QUOTE_IDLE_MS) {
+      await waLog({ contact_id: contactId, user_id: user.userId, direction: "note", result: "draft_expired", quote: JSON.stringify(session.quote) });
+      await deleteSession(contactId);
+      session = null;
+    }
+
     // No open conversation (a day without activity, or ManyChat still "on" from before):
     // off/shadow — no answer, the message stays in Live Chat for a person. on — the router decides.
     // The save button of an old summary still gets an answer.
@@ -553,33 +576,107 @@ async function handle(contactId: string, incoming: Msg | null) {
     if (!user.canContinue) return overLimit();
     if (msg.action === "assist" || msg.action === "human") return report({ result: "stale_button" });
 
-    // A photo in the middle of a quote joins the quote (same `images` the /v2 page sends). A PDF does not.
-    if (msg.fileUrl && !msg.text && !msg.action) {
-      if (fileKind(msg.fileUrl) !== "image") {
-        await reply(contactId, T.fileInQuote);
-        return report({ result: "file_in_quote" });
-      }
-      speak = true;
-      if ((session.quote.images?.length ?? 0) >= MAX_QUOTE_PHOTOS) { await reply(contactId, T.photoFull); return report({ result: "photo_full" }); }
-      const stored = await storePhoto(msg.fileUrl, user.userId);
-      if (!stored.ok) { await reply(contactId, stored.why === "size" ? T.photoSize : T.photoType); return report({ result: "photo_rejected", why: stored.why }); }
-      // Several photos sent together arrive as parallel requests, each with its own copy of the session:
-      // add to what is stored now, and check after a moment that another request did not write over it.
-      let n = 0;
+    // Several files sent together arrive as parallel requests, each with its own copy of the session:
+    // add to what is stored now, and check after a moment that another request did not write over it.
+    const pushFile = async (field: "images" | "ask_files", url: string, max: number): Promise<{ n: number; index: number } | "full" | "gone"> => {
+      let n = 0, index = -1;
       for (let attempt = 0; attempt < 4; attempt++) {
         const fresh = await loadSession(contactId, user.userId);
-        if (!fresh || fresh.quote.task) return report({ result: "photo_no_session" });
-        const images = fresh.quote.images ?? [];
-        n = images.length;
-        if (images.includes(stored.url)) { if (attempt) break; }
+        if (!fresh || fresh.quote.task) return "gone";
+        const list = fresh.quote[field] ?? [];
+        n = list.length;
+        index = list.indexOf(url);
+        if (index >= 0) { if (attempt) break; }
         else {
-          if (images.length >= MAX_QUOTE_PHOTOS) { await reply(contactId, T.photoFull); return report({ result: "photo_full" }); }
-          fresh.quote = { ...fresh.quote, images: [...images, stored.url] };
-          n = images.length + 1;
+          if (list.length >= max) return "full";
+          fresh.quote = { ...fresh.quote, [field]: [...list, url] };
+          n = list.length + 1;
+          index = list.length;
           await saveSession(fresh);
         }
         await new Promise((r) => setTimeout(r, 250 + Math.floor(Math.random() * 400)));
       }
+      return { n, index };
+    };
+    /** One photo into the quote. Answers the user itself when it cannot. */
+    const addPhoto = async (url: string): Promise<number | null> => {
+      const stored = await storePhoto(url, user.userId);
+      if (!stored.ok) { await reply(contactId, stored.why === "size" ? T.photoSize : T.photoType); await report({ result: "photo_rejected", why: stored.why }); return null; }
+      const r = await pushFile("images", stored.url, MAX_QUOTE_PHOTOS);
+      if (r === "gone") { await report({ result: "photo_no_session" }); return null; }
+      if (r === "full") { await reply(contactId, T.photoFull); await report({ result: "photo_full" }); return null; }
+      return r.n;
+    };
+
+    // The user answers "expense or photo?" about receipt-looking images sent into this draft.
+    const asked = session.quote.ask_files ?? [];
+    if (asked.length && !msg.fileUrl && !msg.action && !msg.audioUrl && (AS_EXPENSE.test(msg.text) || AS_PHOTO.test(msg.text))) {
+      speak = true;
+      const fresh = await loadSession(contactId, user.userId);
+      const files = fresh?.quote.ask_files ?? [];
+      if (fresh && files.length) {
+        const { ask_files: _done, ...rest } = fresh.quote;
+        void _done;
+        fresh.quote = rest;
+        await saveSession(fresh); // closed before acting: a second "1" must not save the same files twice
+        if (AS_EXPENSE.test(msg.text)) {
+          let ok = 0;
+          for (const url of files) {
+            const r = await addExpense(contactId, url);
+            if (r === "user_not_found") { await reply(contactId, T.expenseNoUser); return report({ result: "expense_no_user", why: "in_quote" }); }
+            if (r === "not_eligible") { await reply(contactId, T.expenseLimit); return report({ result: "expense_blocked_replied", why: "in_quote", n: ok }); }
+            ok++;
+          }
+          await reply(contactId, T.askExpense(ok));
+          return report({ result: "expense_in_quote", n: ok });
+        }
+        let n: number | null = null;
+        for (const url of files) { n = await addPhoto(url); if (n == null) return; }
+        await reply(contactId, T.photoAdded(n ?? 0));
+        return report({ result: "photo_added", n, why: "asked" });
+      }
+    }
+
+    // A photo in the middle of a quote joins the quote (same `images` the /v2 page sends). A PDF does not.
+    if (msg.fileUrl && !msg.text && !msg.action) {
+      if (fileKind(msg.fileUrl) !== "image") {
+        // With the router on a PDF is an expense, as it is outside a quote; the draft stays open.
+        if (mode === "on") return await expense();
+        await reply(contactId, T.fileInQuote);
+        return report({ result: "file_in_quote" });
+      }
+      speak = true;
+      if (mode === "on") {
+        // A receipt or an invoice is probably an expense, not a photo for the client's quote: ask.
+        let receipt = false;
+        try {
+          const r = await isReceiptImage(openai, msg.fileUrl);
+          cost += r.cost;
+          receipt = r.receipt;
+        } catch (err) {
+          console.error("[wa/message] receipt check failed:", err instanceof Error ? err.message : err);
+        }
+        if (receipt) {
+          const r = await pushFile("ask_files", msg.fileUrl, MAX_ASK_FILES);
+          if (r === "gone") return report({ result: "photo_no_session" });
+          if (r !== "full") {
+            // Several receipts together: the first in the list asks for all of them.
+            if (r.index === 0) {
+              if (r.n > 1) await reply(contactId, T.fileAsk(r.n));
+              else {
+                await new Promise((res) => setTimeout(res, BURST_WAIT_MS));
+                const now = await loadSession(contactId, user.userId);
+                await reply(contactId, T.fileAsk(now?.quote.ask_files?.length || 1));
+              }
+            }
+            return report({ result: "file_asked", n: r.n });
+          }
+          // More receipts than we keep a question for: fall through, it joins the quote and the user is told.
+        }
+      }
+      if ((session.quote.images?.length ?? 0) >= MAX_QUOTE_PHOTOS) { await reply(contactId, T.photoFull); return report({ result: "photo_full" }); }
+      const n = await addPhoto(msg.fileUrl);
+      if (n == null) return;
       await reply(contactId, T.photoAdded(n));
       return report({ result: "photo_added", n });
     }

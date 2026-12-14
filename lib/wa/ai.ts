@@ -181,7 +181,8 @@ export type Suggestion = { name: string; description?: string };
 /** The quote kept in wa_sessions: the draft, plus the items last offered in the summary. */
 /** pending: the router asked "quote or human?" and the first message waits in messages[0] (route.ts). */
 /** task: the router opened a task / meeting instead of a quote (lib/wa/task.ts). */
-export type WaQuote = Partial<QuoteV2> & { suggested_items?: Suggestion[]; pending?: boolean; task?: TaskDraft };
+/** ask_files: images that look like receipts, sent in the middle of a quote — waiting for "expense or photo?" (route.ts). */
+export type WaQuote = Partial<QuoteV2> & { suggested_items?: Suggestion[]; pending?: boolean; task?: TaskDraft; ask_files?: string[] };
 
 const MAX_SUGGESTIONS = 6;
 
@@ -209,7 +210,9 @@ export interface TurnResult {
 
 /** channelNote: extra rules for a channel other than WhatsApp (the MCP connector). Without it nothing changes. */
 export async function runTurn(openai: OpenAI, ctx: AIContext, history: ChatMessage[], draft: WaQuote, channelNote?: string): Promise<TurnResult> {
-  const { suggested_items: offered = [], ...current } = draft;
+  // ask_files is dropped here on purpose: any other message closes the "expense or photo?" question.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { suggested_items: offered = [], ask_files: _asked, ...current } = draft;
   const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
     { role: "system", content: buildSystemPromptV2(ctx) },
     { role: "system", content: WHATSAPP_NOTE },
