@@ -10,7 +10,7 @@ import { loadSession, saveSession, deleteSession } from "@/lib/wa/session";
 import type { WaSession } from "@/lib/wa/session";
 import { formatSummary } from "@/lib/wa/summary";
 import { isVoiceUrl, downloadVoice, fileKind } from "@/lib/wa/audio";
-import { routerMode, classify, isReceiptImage } from "@/lib/wa/router";
+import { routerMode, classify, isReceiptImage, isScreenshot } from "@/lib/wa/router";
 import { burstCount, answeredRecently, firstInBurst, wonClaim } from "@/lib/wa/batch";
 import { extractTask, formatTask } from "@/lib/wa/task";
 import { storePhoto, MAX_QUOTE_PHOTOS } from "@/lib/wa/photo";
@@ -71,6 +71,9 @@ ${PURCHASE_URL()}`,
   // A receipt-looking image while a quote is open: ask, never guess (an invoice in a client's quote, or a job photo in the expenses).
   fileAsk: (n: number) => `🧾 ${n > 1 ? "התמונות נראות" : "התמונה נראית"} כמו קבלה או חשבונית, ויש הצעת מחיר פתוחה.\nמה לעשות ${n > 1 ? "איתן" : "איתה"}?\n\n*1* - לשמור כהוצאה\n*2* - לצרף להצעת המחיר`,
   askExpense: (n: number) => `✅ ${n > 1 ? `${n} קבצים נשמרו כהוצאות` : "נשמר כהוצאה"}. הצעת המחיר עדיין פתוחה.`,
+  // Photos that came before the quote's details. ManyChat does not pass a photo's caption on, and people write the whole request there.
+  photoNoDetails: "📷 קיבלתי, ואצרף את התמונות להצעת המחיר.\n\nעכשיו כתבו או הקליטו את פרטי ההצעה *בהודעה נפרדת*: למי, מה העבודה וכמה זה עולה.\n(טקסט שנכתב מתחת לתמונה לא מגיע אליי.)",
+  photosTotal: (n: number, total: number) => `📷 סה״כ נוספו ${n} תמונות להצעה (${total} מתוך ${MAX_QUOTE_PHOTOS}).`,
   photoAdded: (n: number) => `📷 התמונה נוספה להצעה (${n} מתוך ${MAX_QUOTE_PHOTOS}).`,
   photoFull: `📷 בהצעה כבר יש ${MAX_QUOTE_PHOTOS} תמונות, וזה המקסימום. את התמונה הזו לא הוספתי.`,
   photoType: "📷 לא הצלחתי לקרוא את התמונה. נסו לשלוח אותה שוב כתמונה רגילה (לא כקובץ).",
@@ -415,6 +418,66 @@ async function handle(contactId: string, incoming: Msg | null) {
       return report({ result: "expense_replied", n, router: "on" });
     };
 
+    // Several files sent together arrive as parallel requests, each with its own copy of the session:
+    // add to what is stored now, and check after a moment that another request did not write over it.
+    const pushFile = async (field: "images" | "ask_files", url: string, max: number): Promise<{ n: number; index: number } | "full" | "gone"> => {
+      let n = 0, index = -1;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const fresh = await loadSession(contactId, user.userId);
+        if (!fresh || fresh.quote.task) return "gone";
+        const list = fresh.quote[field] ?? [];
+        n = list.length;
+        index = list.indexOf(url);
+        if (index >= 0) { if (attempt) break; }
+        else {
+          if (list.length >= max) return "full";
+          fresh.quote = { ...fresh.quote, [field]: [...list, url] };
+          n = list.length + 1;
+          index = list.length;
+          await saveSession(fresh);
+        }
+        await new Promise((r) => setTimeout(r, 250 + Math.floor(Math.random() * 400)));
+      }
+      return { n, index };
+    };
+    /** One photo into the quote. Answers the user itself when it cannot. */
+    const addPhoto = async (url: string): Promise<number | null> => {
+      const stored = await storePhoto(url, user.userId);
+      if (!stored.ok) { await reply(contactId, stored.why === "size" ? T.photoSize : T.photoType); await report({ result: "photo_rejected", why: stored.why }); return null; }
+      const r = await pushFile("images", stored.url, MAX_QUOTE_PHOTOS);
+      if (r === "gone") { await report({ result: "photo_no_session" }); return null; }
+      if (r === "full") { await reply(contactId, T.photoFull); await report({ result: "photo_full" }); return null; }
+      return r.n;
+    };
+
+    /**
+     * A photo for the quote, answered once per burst like expenses (lib/wa/batch.ts): the first photo is answered
+     * at once, and when several came together one more message gives the total. noDetails = the draft has no
+     * items yet, so the answer asks for them (the caption under a photo never reaches us).
+     */
+    const photoIn = async (url: string, noDetails: boolean) => {
+      speak = true;
+      const n = await addPhoto(url);
+      if (n == null) return;
+      const marker = crypto.randomUUID().slice(0, 8);
+      const turns = (await loadSession(contactId, user.userId))?.messages.length ?? 0;
+      await report({ result: "photo_added", n, batch: marker });
+      speak = false; // added already: a failure from here must not say "something went wrong"
+      try {
+        if (await firstInBurst(contactId, marker, "photo_added", "photo_replied")) await reply(contactId, noDetails ? T.photoNoDetails : T.photoAdded(n));
+      } catch (err) {
+        console.error("[wa/message] first-photo check failed:", err instanceof Error ? err.message : err);
+      }
+      const burst = await burstCount(contactId, marker, "photo_added", "photo_replied");
+      if (burst == null) return; // a newer photo of this burst answers for all
+      if (burst > 1) {
+        const now = await loadSession(contactId, user.userId);
+        // The user wrote meanwhile and got a summary that counts the photos: a late total under it is only noise.
+        if (now && now.messages.length === turns) await reply(contactId, T.photosTotal(burst, now.quote.images?.length ?? n));
+      }
+      return report({ result: "photo_replied", n: burst });
+    };
+
     /** WA_ROUTER_MODE=on: a message outside an open quote. */
     const routeOn = async () => {
       speak = false;
@@ -422,7 +485,26 @@ async function handle(contactId: string, incoming: Msg | null) {
         if (fileKind(msg.fileUrl) === "image") {
           const r = await isReceiptImage(openai, msg.fileUrl);
           cost += r.cost;
-          if (!r.receipt) { await endConversation(contactId); return report({ result: "routed", route: "support", why: "not_receipt", router: "on" }); }
+          if (!r.receipt) {
+            // A real photo (not a screenshot for support) is most likely meant for a quote: keep it and say how to go on.
+            // People send the photos first, with the whole request as a caption that never reaches us.
+            if (user.canContinue) {
+              let screen = true;
+              try {
+                const k = await isScreenshot(openai, msg.fileUrl);
+                cost += k.cost;
+                screen = k.screen;
+              } catch (err) {
+                console.error("[wa/message] screenshot check failed:", err instanceof Error ? err.message : err);
+              }
+              if (!screen) {
+                if (!(await loadSession(contactId, user.userId))) await saveSession({ contact_id: contactId, user_id: user.userId, messages: [], quote: { held: true } });
+                return photoIn(msg.fileUrl, true);
+              }
+            }
+            await endConversation(contactId);
+            return report({ result: "routed", route: "support", why: "not_receipt", router: "on" });
+          }
         }
         return expense();
       }
@@ -576,38 +658,6 @@ async function handle(contactId: string, incoming: Msg | null) {
     if (!user.canContinue) return overLimit();
     if (msg.action === "assist" || msg.action === "human") return report({ result: "stale_button" });
 
-    // Several files sent together arrive as parallel requests, each with its own copy of the session:
-    // add to what is stored now, and check after a moment that another request did not write over it.
-    const pushFile = async (field: "images" | "ask_files", url: string, max: number): Promise<{ n: number; index: number } | "full" | "gone"> => {
-      let n = 0, index = -1;
-      for (let attempt = 0; attempt < 4; attempt++) {
-        const fresh = await loadSession(contactId, user.userId);
-        if (!fresh || fresh.quote.task) return "gone";
-        const list = fresh.quote[field] ?? [];
-        n = list.length;
-        index = list.indexOf(url);
-        if (index >= 0) { if (attempt) break; }
-        else {
-          if (list.length >= max) return "full";
-          fresh.quote = { ...fresh.quote, [field]: [...list, url] };
-          n = list.length + 1;
-          index = list.length;
-          await saveSession(fresh);
-        }
-        await new Promise((r) => setTimeout(r, 250 + Math.floor(Math.random() * 400)));
-      }
-      return { n, index };
-    };
-    /** One photo into the quote. Answers the user itself when it cannot. */
-    const addPhoto = async (url: string): Promise<number | null> => {
-      const stored = await storePhoto(url, user.userId);
-      if (!stored.ok) { await reply(contactId, stored.why === "size" ? T.photoSize : T.photoType); await report({ result: "photo_rejected", why: stored.why }); return null; }
-      const r = await pushFile("images", stored.url, MAX_QUOTE_PHOTOS);
-      if (r === "gone") { await report({ result: "photo_no_session" }); return null; }
-      if (r === "full") { await reply(contactId, T.photoFull); await report({ result: "photo_full" }); return null; }
-      return r.n;
-    };
-
     // The user answers "expense or photo?" about receipt-looking images sent into this draft.
     const asked = session.quote.ask_files ?? [];
     if (asked.length && !msg.fileUrl && !msg.action && !msg.audioUrl && (AS_EXPENSE.test(msg.text) || AS_PHOTO.test(msg.text))) {
@@ -656,6 +706,8 @@ async function handle(contactId: string, incoming: Msg | null) {
         } catch (err) {
           console.error("[wa/message] receipt check failed:", err instanceof Error ? err.message : err);
         }
+        // Photos that are only waiting for a quote are not an open quote yet: a receipt is an expense, as outside a quote.
+        if (receipt && session.quote.held) return await expense();
         if (receipt) {
           const r = await pushFile("ask_files", msg.fileUrl, MAX_ASK_FILES);
           if (r === "gone") return report({ result: "photo_no_session" });
@@ -675,10 +727,7 @@ async function handle(contactId: string, incoming: Msg | null) {
         }
       }
       if ((session.quote.images?.length ?? 0) >= MAX_QUOTE_PHOTOS) { await reply(contactId, T.photoFull); return report({ result: "photo_full" }); }
-      const n = await addPhoto(msg.fileUrl);
-      if (n == null) return;
-      await reply(contactId, T.photoAdded(n));
-      return report({ result: "photo_added", n });
+      return await photoIn(msg.fileUrl, !session.quote.items?.length);
     }
 
     if (msg.action === "save") {
@@ -692,6 +741,20 @@ async function handle(contactId: string, incoming: Msg | null) {
 
     const said = await hear();
     if (!said) { await reply(contactId, T.noSpeech); return report({ result: "no_speech" }); }
+    // Photos were kept for a quote that was never asked for in words: only a message that fits a quote goes on
+    // with them. Anything else (a support question, a task) is routed as if the photos were not there.
+    if (session.quote.held) {
+      const c = await classify(openai, said);
+      cost += c.cost;
+      if (c.route !== "quote" && c.route !== "unsure") {
+        await deleteSession(contactId);
+        msg = { ...msg, text: said, audioUrl: "" }; // already transcribed
+        return await routeOn();
+      }
+      await startConversation(contactId);
+      session.messages.push({ role: "user", content: said });
+      return await quoteTurn(session, { route: c.route, why: "after_photos" });
+    }
     // "תכין לי הצעת מחיר ל..." while an unsaved draft is open: a new quote, not an edit of the old one
     // (a painting request was merged into an open "קידום אתרים" draft and kept its items).
     if (session.quote.items?.length && NEW_QUOTE_WORDS.test(said.trim())) {

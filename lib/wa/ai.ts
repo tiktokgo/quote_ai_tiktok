@@ -181,8 +181,9 @@ export type Suggestion = { name: string; description?: string };
 /** The quote kept in wa_sessions: the draft, plus the items last offered in the summary. */
 /** pending: the router asked "quote or human?" and the first message waits in messages[0] (route.ts). */
 /** task: the router opened a task / meeting instead of a quote (lib/wa/task.ts). */
+/** held: photos sent before any quote was asked for — kept until the user writes what the quote is (route.ts). */
 /** ask_files: images that look like receipts, sent in the middle of a quote — waiting for "expense or photo?" (route.ts). */
-export type WaQuote = Partial<QuoteV2> & { suggested_items?: Suggestion[]; pending?: boolean; task?: TaskDraft; ask_files?: string[] };
+export type WaQuote = Partial<QuoteV2> & { suggested_items?: Suggestion[]; pending?: boolean; task?: TaskDraft; ask_files?: string[]; held?: boolean };
 
 const MAX_SUGGESTIONS = 6;
 
@@ -211,8 +212,11 @@ export interface TurnResult {
 /** channelNote: extra rules for a channel other than WhatsApp (the MCP connector). Without it nothing changes. */
 export async function runTurn(openai: OpenAI, ctx: AIContext, history: ChatMessage[], draft: WaQuote, channelNote?: string): Promise<TurnResult> {
   // ask_files is dropped here on purpose: any other message closes the "expense or photo?" question.
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { suggested_items: offered = [], ask_files: _asked, ...current } = draft;
+  /* eslint-disable @typescript-eslint/no-unused-vars */
+  const { suggested_items: offered = [], ask_files: _asked, held: _held, ...current } = draft;
+  // A draft that holds only photos is not a quote yet: the "already exists, change only what was asked" note would be wrong.
+  const hasContent = Object.keys(current).some((k) => k !== "images");
+  /* eslint-enable @typescript-eslint/no-unused-vars */
   const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
     { role: "system", content: buildSystemPromptV2(ctx) },
     { role: "system", content: WHATSAPP_NOTE },
@@ -228,7 +232,7 @@ export async function runTurn(openai: OpenAI, ctx: AIContext, history: ChatMessa
         `(רשימה מלאה, כולל הקיימים), עם ה-name וה-description שלהם. במצב per_item: unit_price=0 אם לא נאמר מחיר.`,
     });
   }
-  if (Object.keys(current).length > 0) {
+  if (hasContent) {
     const t = computeTotals(current);
     messages.push({
       role: "system",
@@ -266,7 +270,7 @@ export async function runTurn(openai: OpenAI, ctx: AIContext, history: ChatMessa
     } catch {
       console.warn("[wa/ai] malformed tool args:", call.function.arguments.slice(0, 200));
     }
-  } else if (FALSE_UPDATE.test(text) || (Object.keys(current).length > 0 && ASKED_FIELD.test([...history].reverse().find((m) => m.role === "assistant")?.content ?? ""))) {
+  } else if (FALSE_UPDATE.test(text) || (hasContent && ASKED_FIELD.test([...history].reverse().find((m) => m.role === "assistant")?.content ?? ""))) {
     // The model said it changed the quote but did not call the tool, or the user answered our question
     // about a field ("לישראל יששכר" after "למי ההצעה?") and the model only chatted — force the call.
     const forced = await openai.chat.completions.create({

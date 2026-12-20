@@ -72,6 +72,31 @@ export async function classify(openai: OpenAI, text: string): Promise<{ route: R
  * A photo sent outside a quote is an expense only if it looks like one: users also send
  * screenshots of a problem to support. PDFs are not checked. Low detail = ~85 image tokens.
  */
+/**
+ * A photo outside a quote that is not a receipt: a screenshot (an app, a chat, an error) is for support;
+ * a real photo is most likely meant for a price quote. Any doubt or failure counts as a screenshot,
+ * which is the old behavior (the message stays with a person).
+ */
+export async function isScreenshot(openai: OpenAI, url: string): Promise<{ screen: boolean; cost: number }> {
+  const res = await openai.chat.completions.create({
+    model: MODEL,
+    temperature: 0,
+    max_tokens: 15,
+    response_format: { type: "json_object" },
+    messages: [
+      { role: "system", content: 'Is this image a screenshot of a phone or computer screen (an app, a chat, a website, an error message, a document on a screen)? A photo taken by a camera of a place, an object, a product or a job site is NOT. Answer only JSON: {"screen": true|false}' },
+      { role: "user", content: [{ type: "image_url", image_url: { url, detail: "low" } }] },
+    ],
+  });
+  const cost = costUsd(MODEL, res.usage) ?? 0;
+  try {
+    const j = JSON.parse(res.choices[0]?.message?.content ?? "{}") as { screen?: unknown };
+    return { screen: j.screen !== false, cost };
+  } catch {
+    return { screen: true, cost };
+  }
+}
+
 export async function isReceiptImage(openai: OpenAI, url: string): Promise<{ receipt: boolean; cost: number }> {
   const res = await openai.chat.completions.create({
     model: MODEL,
