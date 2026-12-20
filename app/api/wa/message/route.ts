@@ -146,6 +146,8 @@ const GREETING = /^((היי|הי|שלום|אהלן|הלו|בוקר טוב|ערב
 /** Asking to see the open quote again. */
 const SHOW_WORDS = /(איפה|תראה|תראי|שלח|תשלח|לשלוח|לראות|הראה).{0,20}הצעה|^(איפה|ההצעה)\??$/;
 /** Answers to T.fileAsk. */
+/** The caption of ManyChat's "change something" button. ManyChat answers the click itself ("מה לשנות?"); the text is not a request. */
+const EDIT_BUTTON = /^לשנות\s*\/\s*להוסיף משהו[.!]?$/;
 const AS_EXPENSE = /^(1|הוצאה|כהוצאה|לשמור כהוצאה|הוצאות)[.!]?$/;
 const AS_PHOTO = /^(2|להצעה|לצרף|לצרף להצעה|לצרף להצעת המחיר|הצעה)[.!]?$/;
 const ACTIONS = ["start", "save", "cancel", "message", "assist", "human"];
@@ -680,6 +682,8 @@ async function handle(contactId: string, incoming: Msg | null) {
 
     if (!user.canContinue) return overLimit();
     if (msg.action === "assist" || msg.action === "human") return report({ result: "stale_button" });
+    // Sent to the AI it came back as a second full summary with "מה תרצה לשנות?" (found 2026-12-20).
+    if (!msg.action && !msg.fileUrl && !msg.audioUrl && EDIT_BUTTON.test(msg.text.trim())) return report({ result: "edit_button" });
 
     // The user answers "expense or photo?" about receipt-looking images sent into this draft.
     const asked = session.quote.ask_files ?? [];
