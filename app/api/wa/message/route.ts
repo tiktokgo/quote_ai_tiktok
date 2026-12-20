@@ -45,6 +45,10 @@ const TASK_IDLE_MS = 30 * 60 * 1000;
  * The save button of the old summary answers "not open any more".
  */
 const QUOTE_IDLE_MS = Math.max(60_000, Number(process.env.WA_QUOTE_IDLE_MS ?? 2 * 3600 * 1000) || 2 * 3600 * 1000);
+/** Photos that come this soon after a save are meant for the quote that was just saved. */
+const AFTER_SAVE_MS = 30 * 60 * 1000;
+/** Between the message for the client and "saved" (they share one ManyChat field). */
+const FORWARD_GAP_MS = Math.max(0, Number(process.env.WA_FORWARD_GAP_MS ?? 2000) || 0);
 /** Receipts waiting for an answer in one draft. */
 const MAX_ASK_FILES = 10;
 
@@ -58,10 +62,26 @@ const T = {
 ${PURCHASE_URL()}`,
   noSpeech: "לא הצלחתי לשמוע את ההקלטה 🙈 אפשר לנסות שוב, או לכתוב.",
   nothingToSave: "עוד אין הצעה לשמור. ספרו לי למי ההצעה ומה העבודה.",
+  /**
+   * A message the owner forwards to the client as it is (long press → forward): sent on its own, before "saved",
+   * so it carries nothing that is only for the owner. Fixed wording, no AI. Only when Bubble sent the client's link.
+   */
+  forClient: (q: { client?: string; title?: string; company?: string; url: string }) => {
+    const title = (q.title ?? "").replace(/^הצעת מחיר\s*[—–:-]?\s*/, "").trim();
+    return [
+      q.client ? `שלום ${q.client},` : "שלום,",
+      title ? `מצורפת הצעת המחיר: ${title}.` : "מצורפת הצעת המחיר.",
+      "לצפייה ולאישור ההצעה:",
+      q.url,
+      "",
+      "אשמח לענות על כל שאלה.",
+      ...(q.company ? [q.company] : []),
+    ].join("\n");
+  },
   // With the client's link (ready_url from Bubble) there are two links; without it, the one message as before.
-  saved: (url?: string, readyUrl?: string) =>
+  saved: (url?: string, readyUrl?: string, forwarded = false) =>
     (url && readyUrl
-      ? `✅ הצעת המחיר נשמרה בתיקתוק.\n\nלעריכה ולתצוגה מקדימה (רק לך):\n${url}\n\nהקישור להצעה המוכנה, להעביר ללקוח:\n${readyUrl}\n\n`
+      ? `✅ הצעת המחיר נשמרה בתיקתוק.\n\n${forwarded ? "👆 ההודעה שמעל מוכנה ללקוח: לחיצה ארוכה עליה, ואז \"העבר\".\n\n" : ""}לעריכה ולתצוגה מקדימה (רק לך):\n${url}\n\nהקישור להצעה המוכנה, להעביר ללקוח:\n${readyUrl}\n\n`
       : `✅ הצעת המחיר נשמרה כטיוטה בתיקתוק.${url ? `\nלצפייה, עריכה ושליחה ללקוח:\n${url}` : ""}\n\n`) +
     (hasSavedFlow() ? "רוצים להכין עוד הצעה? 👇" : "רוצים להכין עוד הצעה? כתבו \"התחלה\"."),
   cancelled: "ההצעה בוטלה. כדי להתחיל חדשה כתבו \"התחלה\".",
@@ -73,6 +93,8 @@ ${PURCHASE_URL()}`,
   askExpense: (n: number) => `✅ ${n > 1 ? `${n} קבצים נשמרו כהוצאות` : "נשמר כהוצאה"}. הצעת המחיר עדיין פתוחה.`,
   // Photos that came before the quote's details. ManyChat does not pass a photo's caption on, and people write the whole request there.
   photoNoDetails: "📷 קיבלתי, ואצרף את התמונות להצעת המחיר.\n\nעכשיו כתבו או הקליטו את פרטי ההצעה *בהודעה נפרדת*: למי, מה העבודה וכמה זה עולה.\n(טקסט שנכתב מתחת לתמונה לא מגיע אליי.)",
+  // Photos right after a quote was saved: the user means that quote, and the bot cannot change a saved quote.
+  photoAfterSave: "📷 קיבלתי את התמונות. ההצעה כבר נשמרה, ולהצעה שנשמרה אני לא יכול להוסיף תמונות מכאן: מוסיפים אותן באפליקציה, דרך קישור העריכה שקיבלתם.\n\nרוצים הצעה חדשה עם התמונות האלה? כתבו או הקליטו את הפרטים *בהודעה נפרדת*.\nבפעם הבאה: שלחו את התמונות לפני שלוחצים \"יצירת הצעה\".",
   photosTotal: (n: number, total: number) => `📷 סה״כ נוספו ${n} תמונות להצעה (${total} מתוך ${MAX_QUOTE_PHOTOS}).`,
   photoAdded: (n: number) => `📷 התמונה נוספה להצעה (${n} מתוך ${MAX_QUOTE_PHOTOS}).`,
   photoFull: `📷 בהצעה כבר יש ${MAX_QUOTE_PHOTOS} תמונות, וזה המקסימום. את התמונה הזו לא הוספתי.`,
@@ -455,7 +477,7 @@ async function handle(contactId: string, incoming: Msg | null) {
      * at once, and when several came together one more message gives the total. noDetails = the draft has no
      * items yet, so the answer asks for them (the caption under a photo never reaches us).
      */
-    const photoIn = async (url: string, noDetails: boolean) => {
+    const photoIn = async (url: string, noDetails: boolean, first?: string) => {
       speak = true;
       const n = await addPhoto(url);
       if (n == null) return;
@@ -464,7 +486,7 @@ async function handle(contactId: string, incoming: Msg | null) {
       await report({ result: "photo_added", n, batch: marker });
       speak = false; // added already: a failure from here must not say "something went wrong"
       try {
-        if (await firstInBurst(contactId, marker, "photo_added", "photo_replied")) await reply(contactId, noDetails ? T.photoNoDetails : T.photoAdded(n));
+        if (await firstInBurst(contactId, marker, "photo_added", "photo_replied")) await reply(contactId, first ?? (noDetails ? T.photoNoDetails : T.photoAdded(n)));
       } catch (err) {
         console.error("[wa/message] first-photo check failed:", err instanceof Error ? err.message : err);
       }
@@ -499,7 +521,8 @@ async function handle(contactId: string, incoming: Msg | null) {
               }
               if (!screen) {
                 if (!(await loadSession(contactId, user.userId))) await saveSession({ contact_id: contactId, user_id: user.userId, messages: [], quote: { held: true } });
-                return photoIn(msg.fileUrl, true);
+                const afterSave = await answeredRecently(contactId, "saved", AFTER_SAVE_MS).catch(() => false);
+                return photoIn(msg.fileUrl, true, afterSave ? T.photoAfterSave : undefined);
               }
             }
             await endConversation(contactId);
@@ -734,7 +757,19 @@ async function handle(contactId: string, incoming: Msg | null) {
       if (!session.quote.items?.length) { await reply(contactId, T.nothingToSave); return report({ result: "nothing_to_save" }); }
       const saved = await saveQuote(session.quote, user.userId);
       await deleteSession(contactId);
-      await reply(contactId, T.saved(saved.url, saved.readyUrl), "saved");
+      // First the message for the client, then "saved" with its button, so the button stays last on the screen.
+      let forwarded = false;
+      if (saved.url && saved.readyUrl) {
+        try {
+          await reply(contactId, T.forClient({ client: session.quote.client?.name?.trim(), title: session.quote.title, company: user.companyName?.trim(), url: saved.readyUrl }));
+          forwarded = true;
+          // Both messages go through one ManyChat field: give the first a moment to leave before the field changes.
+          await new Promise((r) => setTimeout(r, FORWARD_GAP_MS));
+        } catch (err) {
+          console.error("[wa/message] client message failed:", err instanceof Error ? err.message : err);
+        }
+      }
+      await reply(contactId, T.saved(saved.url, saved.readyUrl, forwarded), "saved");
       await endConversation(contactId);
       return report({ result: "saved", mode: session.quote.pricing_mode ?? null, items: session.quote.items.length });
     }

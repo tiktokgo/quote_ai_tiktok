@@ -176,6 +176,23 @@ export function safeUpdate(current: Partial<QuoteV2>, raw: QuoteUpdateV2, lastUs
   return { ...update, pricing_mode: "per_item", items: [main, ...extras] };
 }
 
+/**
+ * WhatsApp only (the connector has no photos). The model never sees the photos: the server attaches them.
+ * Without this it answered "אי אפשר להוסיף תמונות להצעה" (found 2026-12-20), which is false.
+ */
+const PHOTOS_NOTE =
+  `## תמונות\n` +
+  `המשתמש יכול לשלוח תמונות כאן בוואטסאפ, והמערכת מצרפת אותן בעצמה להצעה הפתוחה (עד 10). אתה לא רואה אותן ולא מצרף אותן. ` +
+  `לעולם אל תכתוב שאי אפשר להוסיף תמונות.\n` +
+  `כשהמשתמש מבקש לצרף או להוסיף תמונות, ענה בדיוק כך, בלי update_quote: ` +
+  `"להצעה פתוחה: שלחו את התמונות כאן, והן יצורפו. להצעה שכבר נשמרה מוסיפים תמונות באפליקציה, דרך קישור העריכה שקיבלתם."\n` +
+  `כשהמשתמש מבקש נוסח הודעה לשליחה ללקוח שלו עם הקישור להצעה: זה לא חלק מההצעה, אל תנסח בעצמך. ענה: "אחרי לחיצה על 'יצירת הצעה' נשלחת כאן הודעה מוכנה להעברה ללקוח, עם הקישור."`;
+
+/** Both channels. "12 לינואר" said in December is next January: a date that already passed is never what was meant. */
+const DATES_NOTE =
+  `## תאריכים\n` +
+  `תאריך של עבודה או אירוע הוא תמיד היום או בעתיד. כשנאמרו יום וחודש בלי שנה, כתוב את הפעם הקרובה שעוד לא עברה לפי התאריך של היום. אל תכתוב תאריך שכבר עבר.`;
+
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 export type Suggestion = { name: string; description?: string };
 /** The quote kept in wa_sessions: the draft, plus the items last offered in the summary. */
@@ -220,8 +237,10 @@ export async function runTurn(openai: OpenAI, ctx: AIContext, history: ChatMessa
   const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
     { role: "system", content: buildSystemPromptV2(ctx) },
     { role: "system", content: WHATSAPP_NOTE },
+    { role: "system", content: DATES_NOTE },
   ];
   if (channelNote) messages.push({ role: "system", content: channelNote });
+  else messages.push({ role: "system", content: PHOTOS_NOTE });
   if (offered.length) {
     messages.push({
       role: "system",
