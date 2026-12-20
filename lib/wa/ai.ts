@@ -240,7 +240,14 @@ export async function runTurn(openai: OpenAI, ctx: AIContext, history: ChatMessa
     { role: "system", content: DATES_NOTE },
   ];
   if (channelNote) messages.push({ role: "system", content: channelNote });
-  else messages.push({ role: "system", content: PHOTOS_NOTE });
+  else {
+    // Photos already in this draft: "add the photo" right after sending one is answered with "it is attached", not with how to send.
+    const n = current.images?.length ?? 0;
+    const have = n
+      ? `\nבהצעה הזאת כבר ${n === 1 ? "מצורפת תמונה אחת" : `מצורפות ${n} תמונות`}. כשהמשתמש מבקש לצרף או להוסיף תמונות, ענה במקום המשפט שלמעלה: "${n === 1 ? "התמונה ששלחתם כבר מצורפת להצעה" : `${n} התמונות ששלחתם כבר מצורפות להצעה`}. אפשר לשלוח כאן עוד."`
+      : "";
+    messages.push({ role: "system", content: PHOTOS_NOTE + have });
+  }
   if (offered.length) {
     messages.push({
       role: "system",
