@@ -1,7 +1,9 @@
 /* /wa-cloud demo — Tiktok brand: navy #06001F, blue #0066FE, yellow #FFBB4A, purple #3A2F9F, bg #F0F6FF */
 
 .page {
-  min-height: 100dvh;
+  /* globals.css locks html/body (overflow: hidden) for the chat app, so this page scrolls itself */
+  height: 100dvh;
+  overflow-y: auto;
   background: #F0F6FF;
   color: #06001F;
 }
