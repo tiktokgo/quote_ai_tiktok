@@ -1,35 +1,43 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import s from "./WaCloudDemo.module.css";
 
 interface Msg { direction: "in" | "out" | "status"; kind?: string; body?: string; status?: string; at?: string; wa_message_id?: string }
 interface Tpl { id: string; name: string; status: string; category: string; language: string }
 
-const BLUE = "#0066FE";
-const NAVY = "#06001F";
+const TEST_NUMBER = "+1 555 180 6273";
 
-const card: React.CSSProperties = { background: "#fff", borderRadius: 16, padding: 20, boxShadow: "0 1px 3px rgba(6,0,31,.08)", marginBottom: 16 };
-const input: React.CSSProperties = { width: "100%", padding: "10px 12px", border: "1px solid #d1d5db", borderRadius: 10, fontSize: 15, fontFamily: "inherit", boxSizing: "border-box" };
-const btn: React.CSSProperties = { background: BLUE, color: "#fff", border: 0, borderRadius: 10, padding: "10px 16px", fontSize: 15, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" };
-const btnGhost: React.CSSProperties = { ...btn, background: "#F0F6FF", color: BLUE };
-const label: React.CSSProperties = { display: "block", fontSize: 13, color: "#4b5563", margin: "10px 0 4px" };
-// English under each Hebrew label, for Meta's reviewers
-const en: React.CSSProperties = { display: "block", color: "#9ca3af", fontSize: 12, fontWeight: 400, direction: "ltr", unicodeBidi: "isolate" };
+function En({ children }: { children: React.ReactNode }) {
+  return <span className={s.en}>{children}</span>;
+}
 
-function L({ he, en: e }: { he: string; en: string }) {
-  return <>{he}<span style={en}>{e}</span></>;
+function Ticks({ status }: { status: string }) {
+  if (status === "read") return <span className={`${s.ticks} ${s.ticksRead}`}>✓✓</span>;
+  if (status === "delivered") return <span className={s.ticks}>✓✓</span>;
+  if (status === "sent") return <span className={s.ticks}>✓</span>;
+  if (status === "failed") return <span style={{ color: "#c62828" }}>!</span>;
+  return <span className={s.ticks}>🕓</span>;
+}
+
+function chipClass(status: string) {
+  if (status === "APPROVED") return `${s.chip} ${s.chipApproved}`;
+  if (status === "REJECTED") return `${s.chip} ${s.chipRejected}`;
+  return `${s.chip} ${s.chipPending}`;
 }
 
 export default function WaCloudDemo() {
   const [key, setKey] = useState("");
   const [to, setTo] = useState("");
-  const [text, setText] = useState("שלום! קיבלנו את הפנייה שלך ונחזור אליך בקרוב 🙂");
+  const [text, setText] = useState("שלום! קיבלנו את הפנייה שלך. אפשר לספר לי בכמה מילים מה צריך לעשות?");
   const [messages, setMessages] = useState<Msg[]>([]);
   const [tplName, setTplName] = useState("quote_ready");
   const [tplText, setTplText] = useState("הצעת המחיר שביקשת מוכנה. אפשר לצפות בה ולחתום דרך הקישור ששלחנו.");
   const [templates, setTemplates] = useState<Tpl[]>([]);
-  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [linked, setLinked] = useState(false);
+  const chatRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setKey(sessionStorage.getItem("wa_cloud_key") ?? "");
@@ -52,24 +60,31 @@ export default function WaCloudDemo() {
     try {
       const d = await call({ action: "messages", to });
       setMessages((d.messages as Msg[]) ?? []);
-    } catch { /* the next poll tries again */ }
+      setLinked(true);
+    } catch {
+      setLinked(false);
+    }
   }, [call, key, to]);
 
   useEffect(() => {
     if (!key || !to) return;
-    refresh();
+    const first = setTimeout(refresh, 0);
     const t = setInterval(refresh, 3000);
-    return () => clearInterval(t);
+    return () => { clearTimeout(first); clearInterval(t); };
   }, [key, to, refresh]);
+
+  useEffect(() => {
+    chatRef.current?.scrollTo({ top: chatRef.current.scrollHeight, behavior: "smooth" });
+  }, [messages.length]);
 
   async function run(fn: () => Promise<string>) {
     setBusy(true);
-    setNote(null);
+    setToast(null);
     try {
-      setNote({ ok: true, text: await fn() });
+      setToast({ ok: true, text: await fn() });
       refresh();
     } catch (e) {
-      setNote({ ok: false, text: e instanceof Error ? e.message : String(e) });
+      setToast({ ok: false, text: e instanceof Error ? e.message : String(e) });
     } finally {
       setBusy(false);
     }
@@ -80,94 +95,194 @@ export default function WaCloudDemo() {
 
   const statusOf = (id?: string) => {
     if (!id) return "";
-    const s = [...messages].reverse().find((m) => m.direction === "status" && m.wa_message_id === id);
-    return s?.status ?? "";
+    const st = [...messages].reverse().find((m) => m.direction === "status" && m.wa_message_id === id);
+    return st?.status ?? "";
   };
   const chat = messages.filter((m) => m.direction !== "status");
+  const ready = !!key && !!to;
+  const time = (at?: string) => (at ? new Date(at).toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" }) : "");
 
   return (
-    <div dir="rtl" style={{ minHeight: "100dvh", background: "#F0F6FF", padding: "24px 16px", color: NAVY }}>
-      <div style={{ maxWidth: 720, margin: "0 auto" }}>
-        <h1 style={{ fontSize: 24, fontWeight: 700, margin: "0 0 4px" }}>תיקתוק · WhatsApp</h1>
-        <p style={{ margin: "0 0 20px", color: "#4b5563", fontSize: 14 }}>
-          <L he="שליחת הודעות וניהול תבניות דרך WhatsApp Cloud API" en="Send messages and manage templates via the WhatsApp Cloud API" />
-        </p>
-
-        <div style={card}>
-          <label style={label}><L he="מפתח גישה" en="Access key" /></label>
-          <input style={input} type="password" value={key} onChange={(e) => saveKey(e.target.value)} autoComplete="off" />
-          <label style={label}><L he="מספר הלקוח בוואטסאפ" en="Customer WhatsApp number" /></label>
-          <input style={{ ...input, direction: "ltr", textAlign: "left" }} value={to} onChange={(e) => saveTo(e.target.value)} placeholder="9725XXXXXXXX" inputMode="tel" />
+    <div dir="rtl" className={s.page}>
+      <header className={s.topbar}>
+        <div className={s.topbarInner}>
+          <div className={s.brand}>
+            <span className={s.brandDot} />
+            תיקתוק
+            <span className={s.brandSub}>WhatsApp Business Platform</span>
+          </div>
+          <span className={s.envBadge}>סביבת בדיקה · Test environment</span>
         </div>
+      </header>
 
-        {note && (
-          <div style={{ ...card, background: note.ok ? "#ecfdf5" : "#fef2f2", color: note.ok ? "#065f46" : "#991b1b", padding: 14 }}>{note.text}</div>
-        )}
+      <main className={s.wrap}>
+        <section className={s.intro}>
+          <div>
+            <h1 className={s.h1}>מזכירה בוואטסאפ לעסקים: מסך בדיקה</h1>
+            <p className={s.lead}>
+              תיקתוק עונה ללקוחות של בעלי העסקים בוואטסאפ, אוספת את פרטי העבודה ומכינה להם טיוטת הצעת מחיר.
+              במסך הזה מראים ל-Meta שתי יכולות בסיס: <b>שליחת הודעה</b> ללקוח, ו<b>יצירת תבנית הודעה</b> בחשבון הוואטסאפ של העסק.
+            </p>
+            <En>
+              Tiktok answers its business customers&apos; clients on WhatsApp and prepares draft quotes. This screen demonstrates
+              sending a message (whatsapp_business_messaging) and creating a message template (whatsapp_business_management).
+            </En>
+          </div>
+          <ol className={s.steps}>
+            <li className={`${s.step} ${linked ? s.stepDone : ""}`}>
+              <span className={s.stepNum}>1</span>
+              <div>
+                <div className={s.stepTitle}>מתחברים</div>
+                <div className={s.stepText}>מפתח גישה ומספר הוואטסאפ של הלקוח (בבדיקה: נמען מאושר של מספר הבדיקה)</div>
+              </div>
+            </li>
+            <li className={`${s.step} ${chat.some((m) => m.direction === "out") ? s.stepDone : ""}`}>
+              <span className={s.stepNum}>2</span>
+              <div>
+                <div className={s.stepTitle}>שולחים הודעה</div>
+                <div className={s.stepText}>ההודעה יוצאת מתיקתוק ומופיעה בוואטסאפ של הלקוח. התשובה שלו חוזרת לכאן.</div>
+              </div>
+            </li>
+            <li className={`${s.step} ${templates.length > 0 ? s.stepDone : ""}`}>
+              <span className={s.stepNum}>3</span>
+              <div>
+                <div className={s.stepTitle}>יוצרים תבנית</div>
+                <div className={s.stepText}>תבנית שתיקתוק תשלח כשההצעה מוכנה. Meta בודקים אותה ומאשרים.</div>
+              </div>
+            </li>
+          </ol>
+        </section>
 
-        {/* 1. Messaging (whatsapp_business_messaging) */}
-        <div style={card}>
-          <h2 style={{ fontSize: 18, margin: "0 0 4px" }}><L he="1. שליחת הודעה" en="1. Send a message" /></h2>
-          <p style={{ fontSize: 13, color: "#6b7280", margin: "0 0 12px" }}>
-            <L he="הודעה חופשית עובדת תוך 24 שעות מההודעה האחרונה של הלקוח. מחוץ לחלון: תבנית מאושרת." en="Free text works within 24h of the customer's last message; outside it, an approved template." />
-          </p>
-          <button style={btnGhost} disabled={busy || !key || !to} onClick={() => run(async () => { await call({ action: "send_template", to, name: "hello_world", language: "en_US" }); return "התבנית hello_world נשלחה · Template sent"; })}>
-            <L he="שליחת תבנית hello_world" en="Send hello_world template" />
-          </button>
-          <label style={label}><L he="הודעה" en="Message" /></label>
-          <textarea style={{ ...input, minHeight: 70, resize: "vertical" }} value={text} onChange={(e) => setText(e.target.value)} />
-          <div style={{ marginTop: 10 }}>
-            <button style={btn} disabled={busy || !key || !to || !text.trim()} onClick={() => run(async () => { await call({ action: "send_text", to, text }); return "ההודעה נשלחה · Message sent"; })}>
-              <L he="שליחה" en="Send" />
-            </button>
+        <div className={s.grid}>
+          <div className={s.col}>
+            <section className={s.card}>
+              <div className={s.cardHead}>
+                <h2 className={s.cardTitle}>פרטי חיבור</h2>
+                {linked && <span className={s.connected}>מחובר</span>}
+              </div>
+              <div className={s.row}>
+                <label className={s.field}>
+                  <span className={s.label}>מפתח גישה <En>Access key</En></span>
+                  <input className={s.input} type="password" value={key} onChange={(e) => saveKey(e.target.value)} autoComplete="off" />
+                </label>
+                <label className={s.field}>
+                  <span className={s.label}>וואטסאפ של הלקוח <En>Customer WhatsApp number</En></span>
+                  <input className={`${s.input} ${s.ltr}`} value={to} onChange={(e) => saveTo(e.target.value)} placeholder="972 5X XXX XXXX" inputMode="tel" />
+                </label>
+              </div>
+            </section>
+
+            {toast && <div className={`${s.toast} ${toast.ok ? s.toastOk : s.toastErr}`}>{toast.ok ? "✓" : "⚠"} {toast.text}</div>}
+
+            <section className={s.card}>
+              <div className={s.cardHead}>
+                <h2 className={s.cardTitle}>שליחת הודעה <En>Send a message</En></h2>
+                <span className={s.tag}>whatsapp_business_messaging</span>
+              </div>
+              <p className={s.hint}>
+                הודעה חופשית אפשר לשלוח רק תוך 24 שעות מההודעה האחרונה של הלקוח. כדי לפתוח שיחה, שולחים קודם תבנית מאושרת.
+                <En>Free text only within 24h of the customer&apos;s last message; a conversation opens with an approved template.</En>
+              </p>
+              <button className={`${s.btn} ${s.btnSecondary}`} disabled={busy || !ready}
+                onClick={() => run(async () => { await call({ action: "send_template", to, name: "hello_world", language: "en_US" }); return "התבנית hello_world נשלחה ללקוח · Template sent"; })}>
+                פתיחת שיחה בתבנית hello_world
+              </button>
+              <div className={s.divider} />
+              <label className={s.field}>
+                <span className={s.label}>הודעה ללקוח <En>Message to the customer</En></span>
+                <textarea className={s.textarea} value={text} onChange={(e) => setText(e.target.value)} />
+              </label>
+              <div className={s.actions}>
+                <button className={s.btn} disabled={busy || !ready || !text.trim()}
+                  onClick={() => run(async () => { await call({ action: "send_text", to, text }); return "ההודעה נשלחה · Message sent"; })}>
+                  שליחה · Send
+                </button>
+              </div>
+            </section>
+
+            <section className={s.card}>
+              <div className={s.cardHead}>
+                <h2 className={s.cardTitle}>תבנית הודעה <En>Message template</En></h2>
+                <span className={s.tag}>whatsapp_business_management</span>
+              </div>
+              <p className={s.hint}>
+                תבנית היא הודעה קבועה שמאושרת מראש על ידי Meta, ומותר לשלוח אותה גם אחרי 24 שעות, למשל &quot;ההצעה מוכנה&quot;.
+                <En>A template is a pre-approved message that may be sent outside the 24h window.</En>
+              </p>
+              <div className={s.row}>
+                <label className={s.field}>
+                  <span className={s.label}>שם <En>Name (a-z, 0-9, _)</En></span>
+                  <input className={`${s.input} ${s.ltr}`} value={tplName} onChange={(e) => setTplName(e.target.value.toLowerCase())} />
+                </label>
+                <label className={s.field}>
+                  <span className={s.label}>סוג ושפה <En>Category · language</En></span>
+                  <input className={`${s.input} ${s.ltr}`} value="UTILITY · he" readOnly />
+                </label>
+              </div>
+              <label className={s.field} style={{ marginTop: 12 }}>
+                <span className={s.label}>תוכן <En>Body</En></span>
+                <textarea className={s.textarea} value={tplText} onChange={(e) => setTplText(e.target.value)} />
+              </label>
+              <div className={s.actions}>
+                <button className={s.btn} disabled={busy || !key || !tplName || !tplText.trim()}
+                  onClick={() => run(async () => { const d = await call({ action: "create_template", name: tplName, text: tplText, language: "he" }); const l = await call({ action: "list_templates" }); setTemplates((l.templates as Tpl[]) ?? []); return `התבנית נוצרה ונשלחה לאישור Meta · Template created (${String(d.status)})`; })}>
+                  יצירת תבנית · Create
+                </button>
+                <button className={`${s.btn} ${s.btnSecondary}`} disabled={busy || !key}
+                  onClick={() => run(async () => { const d = await call({ action: "list_templates" }); setTemplates((d.templates as Tpl[]) ?? []); return "רשימת התבניות עודכנה · List refreshed"; })}>
+                  התבניות בחשבון
+                </button>
+              </div>
+              {templates.length > 0 && (
+                <div className={s.tplList}>
+                  {templates.map((t) => (
+                    <div key={t.id} className={s.tplRow}>
+                      <div>
+                        <div className={s.tplName}>{t.name}</div>
+                        <div className={s.tplMeta}>{t.category} · {t.language}</div>
+                      </div>
+                      <span className={chipClass(t.status)}>{t.status}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
           </div>
 
-          <div style={{ marginTop: 16, borderTop: "1px solid #e5e7eb", paddingTop: 12 }}>
-            <div style={{ fontSize: 13, color: "#6b7280", marginBottom: 8 }}><L he="השיחה (מתעדכן כל 3 שניות)" en="Conversation (refreshes every 3s)" /></div>
-            {chat.length === 0 && <div style={{ fontSize: 14, color: "#9ca3af" }}>—</div>}
-            {chat.map((m, i) => (
-              <div key={i} style={{ display: "flex", justifyContent: m.direction === "out" ? "flex-start" : "flex-end", margin: "6px 0" }}>
-                <div style={{ maxWidth: "80%", padding: "8px 12px", borderRadius: 12, fontSize: 14, whiteSpace: "pre-wrap", background: m.direction === "out" ? "#dcf8c6" : "#fff", border: "1px solid #e5e7eb" }}>
-                  <div style={{ fontSize: 11, color: "#6b7280", marginBottom: 2 }}>
-                    {m.direction === "out" ? "תיקתוק → לקוח" : "לקוח → תיקתוק"}
-                    {m.at ? ` · ${new Date(m.at).toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" })}` : ""}
-                    {m.direction === "out" && statusOf(m.wa_message_id) ? ` · ${statusOf(m.wa_message_id)}` : ""}
+          <aside className={s.phoneCol}>
+            <div className={s.phone}>
+              <div className={s.screen}>
+                <div className={s.waHead}>
+                  <div className={s.avatar}>ת</div>
+                  <div>
+                    <div className={s.waName}>תיקתוק</div>
+                    <div className={s.waSub}>{TEST_NUMBER}</div>
                   </div>
-                  {m.body || `[${m.kind ?? "message"}]`}
+                </div>
+                <div className={s.chat} ref={chatRef}>
+                  {chat.length === 0 && (
+                    <div className={s.empty}>{ready ? "עוד אין הודעות. שלחו את התבנית כדי לפתוח שיחה." : "מלאו את פרטי החיבור כדי לראות את השיחה."}</div>
+                  )}
+                  {chat.map((m, i) => (
+                    <div key={i} className={`${s.bubble} ${m.direction === "out" ? s.out : s.in}`}>
+                      {m.kind === "template" ? <div className={s.tplBubble}>TEMPLATE</div> : null}
+                      {m.body || `[${m.kind ?? "message"}]`}
+                      <div className={s.meta}>
+                        {time(m.at)}
+                        {m.direction === "out" && <Ticks status={statusOf(m.wa_message_id)} />}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
-            ))}
-          </div>
+            </div>
+            <div className={s.phoneCaption}>
+              השיחה כפי שהיא נשמרת בתיקתוק · מתעדכנת כל 3 שניות
+              <En>Conversation as stored by Tiktok · refreshes every 3s</En>
+            </div>
+          </aside>
         </div>
-
-        {/* 2. Templates (whatsapp_business_management) */}
-        <div style={card}>
-          <h2 style={{ fontSize: 18, margin: "0 0 12px" }}><L he="2. יצירת תבנית הודעה" en="2. Create a message template" /></h2>
-          <label style={label}><L he="שם התבנית (אותיות לטיניות קטנות, ספרות, _)" en="Template name" /></label>
-          <input style={{ ...input, direction: "ltr", textAlign: "left" }} value={tplName} onChange={(e) => setTplName(e.target.value.toLowerCase())} />
-          <label style={label}><L he="תוכן (עברית, קטגוריה Utility)" en="Body (Hebrew, Utility category)" /></label>
-          <textarea style={{ ...input, minHeight: 70, resize: "vertical" }} value={tplText} onChange={(e) => setTplText(e.target.value)} />
-          <div style={{ marginTop: 10, display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button style={btn} disabled={busy || !key || !tplName || !tplText.trim()} onClick={() => run(async () => { const d = await call({ action: "create_template", name: tplName, text: tplText, language: "he" }); return `התבנית נוצרה · Template created (status: ${String(d.status)})`; })}>
-              <L he="יצירת תבנית" en="Create template" />
-            </button>
-            <button style={btnGhost} disabled={busy || !key} onClick={() => run(async () => { const d = await call({ action: "list_templates" }); setTemplates((d.templates as Tpl[]) ?? []); return "הרשימה עודכנה · List refreshed"; })}>
-              <L he="רשימת התבניות" en="List templates" />
-            </button>
-          </div>
-          {templates.length > 0 && (
-            <table style={{ width: "100%", marginTop: 14, fontSize: 13, borderCollapse: "collapse" }}>
-              <thead><tr style={{ textAlign: "right", color: "#6b7280" }}><th>שם · Name</th><th>שפה</th><th>קטגוריה</th><th>סטטוס · Status</th></tr></thead>
-              <tbody>
-                {templates.map((t) => (
-                  <tr key={t.id} style={{ borderTop: "1px solid #e5e7eb" }}>
-                    <td style={{ padding: "6px 0", direction: "ltr", textAlign: "right" }}>{t.name}</td><td>{t.language}</td><td>{t.category}</td><td>{t.status}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      </div>
+      </main>
     </div>
   );
 }
