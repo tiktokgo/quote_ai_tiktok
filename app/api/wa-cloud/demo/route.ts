@@ -91,7 +91,8 @@ export async function POST(req: Request) {
         if (![...PROFESSIONS, GENERAL].some((p) => p.key === profession)) return json({ error: "bad_profession" }, 400);
         const rules = str("rules").slice(0, 2000);
         const extra = str("extra_questions").slice(0, 1000);
-        const current = await getBusiness(cfg.phoneNumberId);
+        const bubbleUser = str("bubble_user_id");
+        if (bubbleUser && !/^\d{10,16}x\d{6,24}$/.test(bubbleUser)) return json({ error: "bad_bubble_user_id" }, 400);
         await saveBusiness({
           phone_number_id: cfg.phoneNumberId,
           company_name: company,
@@ -99,7 +100,7 @@ export async function POST(req: Request) {
           rules,
           extra_questions: extra,
           enabled: b.enabled === true,
-          bubble_user_id: current?.bubble_user_id ?? null,
+          bubble_user_id: bubbleUser || null,
         });
         return json({ ok: true });
       }

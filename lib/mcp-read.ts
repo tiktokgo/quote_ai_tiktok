@@ -72,7 +72,7 @@ export async function companyOf(userId: string, isTest: boolean): Promise<string
   return company || null;
 }
 
-async function rowsOfCompany(
+export async function rowsOfCompany(
   type: DataType,
   company: string,
   isTest: boolean,
@@ -230,7 +230,7 @@ async function leadConstraint(client: string, company: string, isTest: boolean):
 }
 
 /** The owner's saved templates (estimates marked saved_template? = yes), newest first. Not limited to the last year. */
-async function templatesOf(company: string, isTest: boolean): Promise<Row[]> {
+export async function templatesOf(company: string, isTest: boolean): Promise<Row[]> {
   const rows = await rowsOfCompany("estimates", company, isTest, [{ key: "saved_template?", constraint_type: "equals", value: true }], {
     sort: "Created Date",
     descending: true,

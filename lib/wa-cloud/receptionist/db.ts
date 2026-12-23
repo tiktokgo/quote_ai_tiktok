@@ -22,6 +22,9 @@ export interface Business {
   bubble_user_id: string | null;
 }
 
+/** The draft as the bot laid it out, and once saved in Tiktok (stage B): its id, the owner's link, where the prices came from. */
+export type Draft = Partial<QuoteV2> & { quote_id?: string; quote_url?: string; price_note?: string };
+
 export type ConversationStatus = "collecting" | "draft_ready" | "owner";
 
 export interface Conversation {
@@ -30,7 +33,7 @@ export interface Conversation {
   status: ConversationStatus;
   /** What the bot learned, as short "question → answer" notes. */
   facts: Record<string, string>;
-  draft: Partial<QuoteV2> | null;
+  draft: Draft | null;
   /** The owner replied himself: the bot stays quiet until this time. */
   paused_until: string | null;
   /** The last incoming message the bot answered (dedupe of Meta retries). */

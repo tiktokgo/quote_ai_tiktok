@@ -8,11 +8,11 @@ import s from "./WaCloudDemo.module.css";
  * current conversation (facts, status, draft quote). Customers write from WhatsApp; the bot answers by itself.
  */
 
-interface Business { company_name: string; profession: string; rules: string; extra_questions: string; enabled: boolean }
+interface Business { company_name: string; profession: string; rules: string; extra_questions: string; enabled: boolean; bubble_user_id: string | null }
 interface Conversation {
   status: "collecting" | "draft_ready" | "owner";
   facts: Record<string, string>;
-  draft: { title?: string; client?: { name?: string; address?: string; phone?: string }; items?: { name: string; description: string; quantity: number; unit: string }[] } | null;
+  draft: { title?: string; client?: { name?: string; address?: string; phone?: string }; items?: { name: string; description: string; quantity: number; unit: string; unit_price?: number }[]; quote_id?: string; quote_url?: string; price_note?: string } | null;
   paused_until: string | null;
 }
 interface Profession { key: string; label: string }
@@ -27,7 +27,7 @@ type Call = (body: Record<string, unknown>) => Promise<Record<string, unknown>>;
 
 export default function WaReceptionistPanel({ call, to, ready }: { call: Call; to: string; ready: boolean }) {
   const [professions, setProfessions] = useState<Profession[]>([]);
-  const [form, setForm] = useState<Business>({ company_name: "", profession: "painter", rules: "", extra_questions: "", enabled: false });
+  const [form, setForm] = useState<Business>({ company_name: "", profession: "painter", rules: "", extra_questions: "", enabled: false, bubble_user_id: null });
   const [loaded, setLoaded] = useState(false);
   const [conv, setConv] = useState<Conversation | null>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
@@ -102,6 +102,10 @@ export default function WaReceptionistPanel({ call, to, ready }: { call: Call; t
         <span className={s.label}>שאלות נוספות (אחת בכל שורה)</span>
         <textarea dir="auto" className={s.textarea} value={form.extra_questions} onChange={(e) => set("extra_questions", e.target.value)} />
       </label>
+      <label className={s.field} style={{ marginTop: 12 }}>
+        <span className={s.label}>משתמש בתיקתוק (unique id ב-Bubble): לשם נשמרות ההצעות, ומשם נלקחים המחירים</span>
+        <input className={`${s.input} ${s.ltr}`} value={form.bubble_user_id ?? ""} onChange={(e) => set("bubble_user_id", e.target.value.trim() || null)} placeholder="1700000000000x000000000000000000" />
+      </label>
       <label className={s.field} style={{ marginTop: 12, flexDirection: "row", alignItems: "center", gap: 8 }}>
         <input type="checkbox" checked={form.enabled} onChange={(e) => set("enabled", e.target.checked)} />
         <span className={s.label} style={{ margin: 0 }}>המזכירה עונה ללקוחות</span>
@@ -140,10 +144,17 @@ export default function WaReceptionistPanel({ call, to, ready }: { call: Call; t
               <div className={s.tplMeta}>{[conv.draft.client?.name, conv.draft.client?.address, conv.draft.client?.phone].filter(Boolean).join(" · ")}</div>
               <ol className={s.draftItems}>
                 {(conv.draft.items ?? []).map((it, i) => (
-                  <li key={i}><b>{it.name}</b> · {it.quantity} {it.unit}{it.description ? <div className={s.tplMeta}>{it.description}</div> : null}</li>
+                  <li key={i}><b>{it.name}</b> · {it.quantity} {it.unit}{it.unit_price ? ` · ₪${it.unit_price.toLocaleString("he-IL")} ליחידה` : " · בלי מחיר"}{it.description ? <div className={s.tplMeta}>{it.description}</div> : null}</li>
                 ))}
               </ol>
-              <div className={s.tplMeta}>המחירים ריקים: בעל העסק מתמחר ומאשר בתיקתוק.</div>
+              {conv.draft.quote_id ? (
+                <div className={s.tplMeta}>
+                  ✓ נשמרה בתיקתוק כטיוטה. {conv.draft.price_note}{" "}
+                  {conv.draft.quote_url ? <a href={conv.draft.quote_url} target="_blank" rel="noreferrer">לפתוח את ההצעה ←</a> : null}
+                </div>
+              ) : (
+                <div className={s.tplMeta}>{form.bubble_user_id ? "נשמרת בתיקתוק..." : "לא נשמרת בתיקתוק: חסר משתמש בהגדרות."}</div>
+              )}
             </div>
           )}
         </>
