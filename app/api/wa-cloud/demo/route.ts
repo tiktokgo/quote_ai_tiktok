@@ -12,12 +12,15 @@ import {
 import { recentMessages, saveMessage } from "@/lib/wa-cloud/store";
 import { getBusiness, getConversation, pauseForOwner, resetConversation, saveBusiness } from "@/lib/wa-cloud/receptionist/db";
 import { PROFESSIONS, GENERAL } from "@/lib/wa-cloud/receptionist/professions";
+import { handleMissedCall, recentCalls, saveSettings, settingsOf } from "@/lib/wa-cloud/missed-call/handle";
+import { sanitizeSettings, validTemplateText } from "@/lib/wa-cloud/missed-call/settings";
 
 /**
  * Back end of the /wa-cloud demo page (App Review videos). Closed with WA_CLOUD_DEMO_KEY (header x-demo-key).
  * Uses only the env test number and WhatsApp account — never ManyChat or Tiktok's own number.
  * POST { action: "send_template" | "send_text" | "messages" | "create_template" | "list_templates"
- *        | "receptionist" | "save_business" | "reset_conversation", ... }
+ *        | "receptionist" | "save_business" | "reset_conversation"
+ *        | "missed_call" | "save_missed_call" | "create_missed_template" | "simulate_missed_call", ... }
  * send_text is the owner writing himself, so the receptionist pauses in that conversation (2 hours).
  */
 
@@ -110,6 +113,53 @@ export async function POST(req: Request) {
         if (!to) return json({ error: "bad_phone" }, 400);
         await resetConversation(cfg.phoneNumberId, to);
         return json({ ok: true });
+      }
+      case "missed_call": {
+        const business = await getBusiness(cfg.phoneNumberId);
+        return json({
+          ok: true,
+          has_business: !!business,
+          settings: business ? settingsOf(business) : sanitizeSettings({}),
+          calls: business ? await recentCalls(cfg.phoneNumberId) : [],
+          twilio_ready: !!process.env.TWILIO_AUTH_TOKEN,
+        });
+      }
+      case "save_missed_call": {
+        let settings;
+        try {
+          settings = sanitizeSettings(b.settings);
+        } catch (e) {
+          return json({ error: e instanceof Error ? e.message : "bad_settings" }, 400);
+        }
+        if (!validTemplateText(settings.template_text)) return json({ error: "bad_template_text" }, 400);
+        try {
+          if (!(await saveSettings(cfg.phoneNumberId, settings))) return json({ error: "save_business_first" }, 400);
+        } catch (e) {
+          if (e instanceof Error && e.message === "twilio_number_taken") return json({ error: "twilio_number_taken" }, 400);
+          throw e;
+        }
+        return json({ ok: true, settings });
+      }
+      case "create_missed_template": {
+        // Submits the business's wording to Meta as a UTILITY template with {{1}} = company name.
+        const name = str("name");
+        const text = str("text");
+        const business = await getBusiness(cfg.phoneNumberId);
+        if (!business) return json({ error: "save_business_first" }, 400);
+        if (!validTemplateName(name)) return json({ error: "bad_template_name" }, 400);
+        if (!validTemplateText(text)) return json({ error: "bad_template_text" }, 400);
+        const r = await createTemplate(cfg, { name, language: "he", category: "UTILITY", body: text, example: [business.company_name] });
+        return json({ ok: true, id: r.id, status: r.status });
+      }
+      case "simulate_missed_call": {
+        // The WhatsApp half without Twilio: as if `to` called the business and nobody answered.
+        const to = normalizePhone(str("to"));
+        if (!to) return json({ error: "bad_phone" }, 400);
+        const business = await getBusiness(cfg.phoneNumberId);
+        if (!business) return json({ error: "save_business_first" }, 400);
+        const sid = `SIM${Date.now()}${Math.random().toString(16).slice(2, 8)}`;
+        const outcome = await handleMissedCall({ callSid: sid, from: `+${to}`, to: settingsOf(business).twilio_number, forwardedFrom: "" }, business);
+        return json({ ok: true, outcome });
       }
       case "list_templates":
         return json({ ok: true, templates: await listTemplates(cfg) });

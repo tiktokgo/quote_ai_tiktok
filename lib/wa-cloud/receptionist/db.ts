@@ -22,6 +22,8 @@ export interface Business {
   assistant_name: string;
   /** Bubble user the drafts are saved for (stage B). */
   bubble_user_id: string | null;
+  /** "לא עניתם? וואטסאפ אוטומטי" settings (lib/wa-cloud/missed-call/settings.ts); null = never set. */
+  missed_call?: unknown;
 }
 
 /** The draft as the bot laid it out, and once saved in Tiktok (stage B): its id, the owner's link, where the prices came from. */

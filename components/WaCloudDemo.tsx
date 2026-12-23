@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import s from "./WaCloudDemo.module.css";
 import WaReceptionistPanel from "./WaReceptionistPanel";
+import WaMissedCallPanel from "./WaMissedCallPanel";
 
 interface Msg { direction: "in" | "out" | "status"; kind?: string; body?: string; status?: string; at?: string; wa_message_id?: string }
 interface Tpl { id: string; name: string; status: string; category: string; language: string }
@@ -250,6 +251,7 @@ export default function WaCloudDemo() {
             </section>
 
             <WaReceptionistPanel call={call} to={to} ready={ready} />
+            <WaMissedCallPanel call={call} to={to} ready={ready} />
           </div>
 
           <aside className={s.phoneCol}>

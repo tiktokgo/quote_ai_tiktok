@@ -61,11 +61,13 @@ export async function sendText(cfg: CloudConfig, to: string, body: string): Prom
   return r.messages?.[0]?.id;
 }
 
-/** An approved template (e.g. Meta's hello_world). Allowed outside the 24-hour window. */
-export async function sendTemplate(cfg: CloudConfig, to: string, name: string, language: string): Promise<string | undefined> {
+/** An approved template (e.g. Meta's hello_world). Allowed outside the 24-hour window. `params` fill {{1}}, {{2}}… of the body. */
+export async function sendTemplate(cfg: CloudConfig, to: string, name: string, language: string, params: string[] = []): Promise<string | undefined> {
+  const template: Record<string, unknown> = { name, language: { code: language } };
+  if (params.length) template.components = [{ type: "body", parameters: params.map((text) => ({ type: "text", text })) }];
   const r = await graph<SendResult>(cfg.token, `${cfg.phoneNumberId}/messages`, {
     method: "POST",
-    body: { messaging_product: "whatsapp", to, type: "template", template: { name, language: { code: language } } },
+    body: { messaging_product: "whatsapp", to, type: "template", template },
   });
   return r.messages?.[0]?.id;
 }
@@ -81,11 +83,14 @@ export interface TemplateInfo {
 /** Create a message template on the WhatsApp account (needs whatsapp_business_management). */
 export async function createTemplate(
   cfg: CloudConfig,
-  t: { name: string; language: string; category: "UTILITY" | "MARKETING"; body: string },
+  t: { name: string; language: string; category: "UTILITY" | "MARKETING"; body: string; example?: string[] },
 ): Promise<{ id: string; status: string }> {
+  // Meta requires sample values when the body has variables ({{1}}…)
+  const bodyComponent: Record<string, unknown> = { type: "BODY", text: t.body };
+  if (t.example?.length) bodyComponent.example = { body_text: [t.example] };
   return graph<{ id: string; status: string }>(cfg.token, `${cfg.wabaId}/message_templates`, {
     method: "POST",
-    body: { name: t.name, language: t.language, category: t.category, components: [{ type: "BODY", text: t.body }] },
+    body: { name: t.name, language: t.language, category: t.category, components: [bodyComponent] },
   });
 }
 
