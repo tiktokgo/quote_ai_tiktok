@@ -190,7 +190,7 @@ export default function WaCloudDemo() {
               <div className={s.divider} />
               <label className={s.field}>
                 <span className={s.label}>הודעה ללקוח <En>Message to the customer</En></span>
-                <textarea className={s.textarea} value={text} onChange={(e) => setText(e.target.value)} />
+                <textarea dir="auto" className={s.textarea} value={text} onChange={(e) => setText(e.target.value)} />
               </label>
               <div className={s.actions}>
                 <button className={s.btn} disabled={busy || !ready || !text.trim()}
@@ -221,7 +221,7 @@ export default function WaCloudDemo() {
               </div>
               <label className={s.field} style={{ marginTop: 12 }}>
                 <span className={s.label}>תוכן <En>Body</En></span>
-                <textarea className={s.textarea} value={tplText} onChange={(e) => setTplText(e.target.value)} />
+                <textarea dir="auto" className={s.textarea} value={tplText} onChange={(e) => setTplText(e.target.value)} />
               </label>
               <div className={s.actions}>
                 <button className={s.btn} disabled={busy || !key || !tplName || !tplText.trim()}
@@ -266,7 +266,7 @@ export default function WaCloudDemo() {
                   {chat.map((m, i) => (
                     <div key={i} className={`${s.bubble} ${m.direction === "out" ? s.out : s.in}`}>
                       {m.kind === "template" ? <div className={s.tplBubble}>TEMPLATE</div> : null}
-                      {m.body || `[${m.kind ?? "message"}]`}
+                      <div dir="auto">{m.body || `[${m.kind ?? "message"}]`}</div>
                       <div className={s.meta}>
                         {time(m.at)}
                         {m.direction === "out" && <Ticks status={statusOf(m.wa_message_id)} />}
