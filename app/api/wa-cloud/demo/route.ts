@@ -99,6 +99,7 @@ export async function POST(req: Request) {
           profession,
           rules,
           extra_questions: extra,
+          assistant_name: str("assistant_name").slice(0, 30),
           enabled: b.enabled === true,
           bubble_user_id: bubbleUser || null,
         });

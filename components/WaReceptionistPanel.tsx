@@ -8,7 +8,7 @@ import s from "./WaCloudDemo.module.css";
  * current conversation (facts, status, draft quote). Customers write from WhatsApp; the bot answers by itself.
  */
 
-interface Business { company_name: string; profession: string; rules: string; extra_questions: string; enabled: boolean; bubble_user_id: string | null }
+interface Business { company_name: string; profession: string; rules: string; extra_questions: string; enabled: boolean; bubble_user_id: string | null; assistant_name: string }
 interface Conversation {
   status: "collecting" | "draft_ready" | "owner";
   facts: Record<string, string>;
@@ -27,7 +27,7 @@ type Call = (body: Record<string, unknown>) => Promise<Record<string, unknown>>;
 
 export default function WaReceptionistPanel({ call, to, ready }: { call: Call; to: string; ready: boolean }) {
   const [professions, setProfessions] = useState<Profession[]>([]);
-  const [form, setForm] = useState<Business>({ company_name: "", profession: "painter", rules: "", extra_questions: "", enabled: false, bubble_user_id: null });
+  const [form, setForm] = useState<Business>({ company_name: "", profession: "painter", rules: "", extra_questions: "", enabled: false, bubble_user_id: null, assistant_name: "" });
   const [loaded, setLoaded] = useState(false);
   const [conv, setConv] = useState<Conversation | null>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
@@ -42,7 +42,7 @@ export default function WaReceptionistPanel({ call, to, ready }: { call: Call; t
       setConv((d.conversation as Conversation | null) ?? null);
       setCheckedAt(Date.now());
       const b = d.business as Business | null;
-      if (withForm && b) setForm(b);
+      if (withForm && b) setForm({ ...b, assistant_name: b.assistant_name ?? "" });
       if (withForm) setLoaded(true);
     } catch { /* the connection card already shows the problem */ }
   }, [call, to, ready]);
@@ -94,6 +94,10 @@ export default function WaReceptionistPanel({ call, to, ready }: { call: Call; t
           </select>
         </label>
       </div>
+      <label className={s.field} style={{ marginTop: 12 }}>
+        <span className={s.label}>שם העוזר (רשות): &quot;שלום, אני אבי, העוזר הדיגיטלי של...&quot;</span>
+        <input className={s.input} value={form.assistant_name ?? ""} onChange={(e) => set("assistant_name", e.target.value)} placeholder="אבי" maxLength={30} />
+      </label>
       <label className={s.field} style={{ marginTop: 12 }}>
         <span className={s.label}>כללים של העסק (אזורים, מינימום, שעות, מה לא להבטיח)</span>
         <textarea dir="auto" className={s.textarea} value={form.rules} onChange={(e) => set("rules", e.target.value)} placeholder="עובדים רק בגוש דן והשרון. מינימום עבודה 1,500₪. לא עובדים בשבת." />

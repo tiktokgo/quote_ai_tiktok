@@ -18,6 +18,8 @@ export interface Business {
   /** Extra questions the owner wants asked, one per line. */
   extra_questions: string;
   enabled: boolean;
+  /** The name the bot introduces itself with ("אבי"); empty = just "the digital assistant of …". */
+  assistant_name: string;
   /** Bubble user the drafts are saved for (stage B). */
   bubble_user_id: string | null;
 }
