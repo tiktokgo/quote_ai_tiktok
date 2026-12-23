@@ -51,7 +51,10 @@ function toItem(r: Row, from: string): CatalogItem | null {
 export async function loadCatalog(userId: string): Promise<{ templates: string[]; items: CatalogItem[] }> {
   const test = isTest();
   const company = await companyOf(userId, test);
-  if (!company) return { templates: [], items: [] };
+  if (!company) {
+    console.log("[wa-cloud/receptionist] catalog: the user has no company");
+    return { templates: [], items: [] };
+  }
   const [templates, recent] = await Promise.all([
     templatesOf(company, test).then((t) => t.slice(0, MAX_TEMPLATES)),
     rowsOfCompany("item/service", company, test, [], { sort: "Created Date", descending: true, limit: 100 }),
@@ -74,6 +77,9 @@ export async function loadCatalog(userId: string): Promise<{ templates: string[]
     if (items.length >= MAX_TEMPLATES * 8 + MAX_RECENT) break;
     add(toItem(r, "הצעה קודמת"));
   }
+  // Counts and field names only (no values), to see why a catalog came out empty.
+  const sample = templateRows[0] ?? recent[0];
+  console.log(`[wa-cloud/receptionist] catalog: templates=${names.size} template_items=${templateRows.length} recent_items=${recent.length} priced=${items.length} fields=${sample ? Object.keys(sample).join("|") : "-"}`);
   return { templates: [...names.values()], items };
 }
 
