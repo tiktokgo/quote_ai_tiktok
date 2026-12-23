@@ -65,7 +65,8 @@ const SCHEMA = {
           name: { type: "string" },
           description: { type: "string" },
           quantity: { type: "number" },
-          unit: { type: "string", enum: [...UNITS] },
+          // OpenAI strict mode refuses " inside enum values (מ"ר, ק"ג), so the list goes in the description; normalizeItem maps the answer back.
+          unit: { type: "string", description: `אחת מאלה בדיוק: ${UNITS.join(" / ")}` },
         },
       },
     },
