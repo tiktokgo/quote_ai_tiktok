@@ -1,6 +1,8 @@
 import { createHmac } from "crypto";
 import { safeEqual } from "@/lib/auth";
+import { after } from "next/server";
 import { saveMessage } from "@/lib/wa-cloud/store";
+import { handleIncoming, type Incoming } from "@/lib/wa-cloud/receptionist/run";
 
 /**
  * Webhook of the "תיקתוק" Meta app (WhatsApp Cloud API). Set in Meta → WhatsApp → Configuration:
@@ -8,10 +10,13 @@ import { saveMessage } from "@/lib/wa-cloud/store";
  *   Verify token  = WA_CLOUD_VERIFY_TOKEN
  * GET  = Meta's one-time check of the address.
  * POST = incoming messages and delivery statuses, signed with the app secret (X-Hub-Signature-256).
- * Nothing here answers the customer yet: stage 1 only records, for the App Review demo.
+ * Every message is recorded; incoming customer messages are then answered by the receptionist
+ * (lib/wa-cloud/receptionist) after the 200 has gone back to Meta.
  */
 
 export const dynamic = "force-dynamic";
+// The receptionist runs after the response (debounce + one OpenAI call + one send).
+export const maxDuration = 60;
 
 export async function GET(req: Request) {
   const verify = process.env.WA_CLOUD_VERIFY_TOKEN;
@@ -64,6 +69,7 @@ export async function POST(req: Request) {
   if (body.object !== "whatsapp_business_account") return new Response("ok", { status: 200 });
 
   const writes: Promise<void>[] = [];
+  const incoming: Incoming[] = [];
   for (const entry of body.entry ?? []) {
     for (const change of entry.changes ?? []) {
       if (change.field !== "messages" || !change.value) continue;
@@ -74,6 +80,7 @@ export async function POST(req: Request) {
         if (!m.from) continue;
         const text = m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title;
         writes.push(saveMessage({ phone_number_id: phoneNumberId, customer: m.from, direction: "in", kind: m.type, body: text, wa_message_id: m.id }));
+        if (m.id) incoming.push({ phoneNumberId, customer: m.from, messageId: m.id, kind: m.type ?? "" });
       }
       for (const s of change.value.statuses ?? []) {
         if (!s.recipient_id) continue;
@@ -82,6 +89,12 @@ export async function POST(req: Request) {
     }
   }
   await Promise.all(writes);
+  for (const msg of incoming) {
+    after(() => handleIncoming(msg).then(
+      (r) => console.log(`[wa-cloud/receptionist] ${msg.messageId}: ${r}`),
+      (e) => console.error(`[wa-cloud/receptionist] ${msg.messageId} failed:`, e instanceof Error ? e.message : e),
+    ));
+  }
   // Meta retries anything that is not 200, so the answer is 200 even when a write failed (it is logged).
   return new Response("ok", { status: 200 });
 }

@@ -460,3 +460,44 @@
   .screen { height: 480px; }
   .row { grid-template-columns: 1fr; }
 }
+
+/* Receptionist panel */
+.facts {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.fact {
+  display: grid;
+  grid-template-columns: minmax(120px, 40%) 1fr;
+  gap: 12px;
+  padding: 8px 12px;
+  background: #F0F6FF;
+  border-radius: 10px;
+  font-size: 14px;
+}
+.fact dt {
+  color: #5B5876;
+}
+.fact dd {
+  margin: 0;
+  font-weight: 500;
+}
+.draft {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border: 1px solid #CFE0FF;
+  border-radius: 12px;
+  background: #fff;
+}
+.draftTitle {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.draftItems {
+  margin: 10px 0;
+  padding-inline-start: 20px;
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+}

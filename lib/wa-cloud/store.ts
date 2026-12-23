@@ -8,7 +8,7 @@
 const KEEP_DAYS = 30;
 const MAX_BODY = 4000;
 
-function rest(path: string, init: RequestInit = {}): Promise<Response> {
+export function rest(path: string, init: RequestInit = {}): Promise<Response> {
   const url = process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) throw new Error("Supabase not configured");
@@ -60,7 +60,14 @@ export async function recentMessages(phoneNumberId: string, customer: string, li
     `wa_cloud_messages?phone_number_id=eq.${enc(phoneNumberId)}&customer=eq.${enc(customer)}&select=direction,kind,body,wa_message_id,status,at&order=at.desc&limit=${limit}`,
   );
   if (!res.ok) throw new Error(`wa_cloud_messages read HTTP ${res.status}`);
-  return ((await res.json()) as CloudMessage[]).reverse();
+  // Meta retries a webhook it did not get a 200 for in time, so the same message can be stored twice.
+  const seen = new Set<string>();
+  return ((await res.json()) as CloudMessage[]).reverse().filter((m) => {
+    if (m.direction === "status" || !m.wa_message_id) return true;
+    if (seen.has(m.wa_message_id)) return false;
+    seen.add(m.wa_message_id);
+    return true;
+  });
 }
 
 async function prune(): Promise<void> {

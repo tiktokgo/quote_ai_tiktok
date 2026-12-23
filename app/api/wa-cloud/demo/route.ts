@@ -10,11 +10,15 @@ import {
   validTemplateName,
 } from "@/lib/wa-cloud/graph";
 import { recentMessages, saveMessage } from "@/lib/wa-cloud/store";
+import { getBusiness, getConversation, pauseForOwner, resetConversation, saveBusiness } from "@/lib/wa-cloud/receptionist/db";
+import { PROFESSIONS, GENERAL } from "@/lib/wa-cloud/receptionist/professions";
 
 /**
  * Back end of the /wa-cloud demo page (App Review videos). Closed with WA_CLOUD_DEMO_KEY (header x-demo-key).
  * Uses only the env test number and WhatsApp account — never ManyChat or Tiktok's own number.
- * POST { action: "send_template" | "send_text" | "messages" | "create_template" | "list_templates", ... }
+ * POST { action: "send_template" | "send_text" | "messages" | "create_template" | "list_templates"
+ *        | "receptionist" | "save_business" | "reset_conversation", ... }
+ * send_text is the owner writing himself, so the receptionist pauses in that conversation (2 hours).
  */
 
 export const dynamic = "force-dynamic";
@@ -54,6 +58,7 @@ export async function POST(req: Request) {
         if (!text || text.length > 4096) return json({ error: "bad_text" }, 400);
         const id = await sendText(cfg, to, text);
         await saveMessage({ phone_number_id: cfg.phoneNumberId, customer: to, direction: "out", kind: "text", body: text, wa_message_id: id });
+        await pauseForOwner(cfg.phoneNumberId, to).catch((e) => console.error("wa-cloud pause:", e instanceof Error ? e.message : e));
         return json({ ok: true, id });
       }
       case "messages": {
@@ -70,6 +75,39 @@ export async function POST(req: Request) {
         if (!/^[a-z]{2}(_[A-Z]{2})?$/.test(language)) return json({ error: "bad_language" }, 400);
         const r = await createTemplate(cfg, { name, language, category: "UTILITY", body: text });
         return json({ ok: true, id: r.id, status: r.status });
+      }
+      case "receptionist": {
+        const to = normalizePhone(str("to"));
+        const [business, conversation] = await Promise.all([
+          getBusiness(cfg.phoneNumberId),
+          to ? getConversation(cfg.phoneNumberId, to) : Promise.resolve(null),
+        ]);
+        return json({ ok: true, business, conversation, professions: [...PROFESSIONS, GENERAL].map((p) => ({ key: p.key, label: p.label })) });
+      }
+      case "save_business": {
+        const company = str("company_name");
+        const profession = str("profession");
+        if (!company || company.length > 120) return json({ error: "bad_company" }, 400);
+        if (![...PROFESSIONS, GENERAL].some((p) => p.key === profession)) return json({ error: "bad_profession" }, 400);
+        const rules = str("rules").slice(0, 2000);
+        const extra = str("extra_questions").slice(0, 1000);
+        const current = await getBusiness(cfg.phoneNumberId);
+        await saveBusiness({
+          phone_number_id: cfg.phoneNumberId,
+          company_name: company,
+          profession,
+          rules,
+          extra_questions: extra,
+          enabled: b.enabled === true,
+          bubble_user_id: current?.bubble_user_id ?? null,
+        });
+        return json({ ok: true });
+      }
+      case "reset_conversation": {
+        const to = normalizePhone(str("to"));
+        if (!to) return json({ error: "bad_phone" }, 400);
+        await resetConversation(cfg.phoneNumberId, to);
+        return json({ ok: true });
       }
       case "list_templates":
         return json({ ok: true, templates: await listTemplates(cfg) });
