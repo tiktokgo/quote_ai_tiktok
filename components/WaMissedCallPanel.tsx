@@ -63,6 +63,7 @@ const ERRORS: Record<string, string> = {
   twilio_number_taken: "מספר ה-Twilio כבר משויך לעסק אחר",
   bad_audio_size: "ההקלטה ארוכה מדי (עד 30 שניות)",
   bad_audio_type: "סוג קובץ לא נתמך",
+  tts_limit: "הגעתם למכסה של 20 השמעות קול להיום. אפשר שוב מחר",
 };
 
 const MAX_SECONDS = 30;
@@ -268,7 +269,7 @@ export default function WaMissedCallPanel({ call, to, ready }: { call: Call; to:
       </label>
       <label className={s.field} style={{ marginTop: 12 }}>
         <span className={s.label}>מה המתקשר שומע לפני שהשיחה מתנתקת (ריק = שקט)</span>
-        <input dir="auto" className={s.input} value={form.say} onChange={(e) => set("say", e.target.value)} maxLength={300} />
+        <input dir="auto" className={s.input} value={form.say} onChange={(e) => set("say", e.target.value)} maxLength={200} />
       </label>
       <div className={s.row} style={{ marginTop: 12, alignItems: "flex-end" }}>
         <label className={s.field}>
@@ -294,7 +295,7 @@ export default function WaMissedCallPanel({ call, to, ready }: { call: Call; to:
               onClick={() => act(async () => {
                 const d = await call({ action: "tts_preview", text: form.say, voice: form.voice });
                 await new Audio(String(d.audio)).play();
-                return `מושמע בקול ${voiceLabel}. אם זה טוב, לוחצים "שמירה"`;
+                return `מושמע בקול ${voiceLabel}. אם זה טוב, לוחצים "שמירה" (נשארו ${Number(d.left)} השמעות להיום)`;
               })}>
               ▶️ להשמיע
             </button>
@@ -323,6 +324,7 @@ export default function WaMissedCallPanel({ call, to, ready }: { call: Call; to:
             setForm(st);
             setExcludeText(st.exclude.map(local).join("\n"));
             if (d.warning === "tts_failed") throw new Error("ההגדרות נשמרו, אבל יצירת ההקלטה נכשלה. בינתיים מושמע הקול של Twilio");
+            if (d.warning === "tts_limit") throw new Error("ההגדרות נשמרו, אבל הגעתם למכסה של 20 יצירות קול להיום, אז ההקלטה הקודמת נשארה. אפשר שוב מחר");
             if (d.warning === "no_recording") return "ההגדרות נשמרו. עוד אין הקלטה: הקליטו או העלו קובץ";
             return form.say.trim() && form.voice !== "upload" ? "ההגדרות נשמרו, וההקלטה מוכנה" : "ההגדרות נשמרו";
           })}>

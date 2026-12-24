@@ -37,11 +37,19 @@ export interface MissedCallSettings {
   /** The last ▶️ take (stored), and the voice + line it was made from — reused by the next save. */
   preview_url: string;
   preview_key: string;
+  /** Voice takes made today (Israel date), against TTS_DAILY_LIMIT. Set by the server only. */
+  tts_day: string;
+  tts_count: number;
   /** The Twilio number the owner forwards to (digits). */
   twilio_number: string;
   /** The owner's own mobile (digits): never messaged, and matched against Twilio's ForwardedFrom. */
   owner_phone: string;
 }
+
+/** The line the caller hears: ~15 seconds of speech at most. */
+export const SAY_MAX = 200;
+/** Voice takes (▶️ or a save with a new line/voice) per business per day: each one costs ElevenLabs credits. */
+export const TTS_DAILY_LIMIT = 20;
 
 export const DEFAULT_TEMPLATE_TEXT =
   "היי, ראינו שהתקשרת ל{{1}} ולא הספקנו לענות. אפשר לכתוב כאן במה נוכל לעזור, ונחזור אליך בהקדם.";
@@ -64,6 +72,8 @@ export const DEFAULT_SETTINGS: MissedCallSettings = {
   audio_text: "",
   preview_url: "",
   preview_key: "",
+  tts_day: "",
+  tts_count: 0,
   twilio_number: "",
   owner_phone: "",
 };
@@ -110,12 +120,14 @@ export function sanitizeSettings(raw: unknown): MissedCallSettings {
     cooldown_days: Number.isFinite(cooldown) ? Math.min(Math.max(Math.round(cooldown), 0), 365) : DEFAULT_SETTINGS.cooldown_days,
     exclude: [...new Set(exclude)],
     mobile_only: r.mobile_only !== false,
-    say: typeof r.say === "string" ? str("say", 300) : DEFAULT_SETTINGS.say,
+    say: typeof r.say === "string" ? str("say", SAY_MAX) : DEFAULT_SETTINGS.say,
     voice: r.voice === "upload" || isVoice(r.voice) ? r.voice : DEFAULT_SETTINGS.voice,
     audio_url: AUDIO_URL.test(str("audio_url", 500)) ? str("audio_url", 500) : "",
     audio_text: str("audio_text", 300),
     preview_url: AUDIO_URL.test(str("preview_url", 500)) ? str("preview_url", 500) : "",
     preview_key: str("preview_key", 400),
+    tts_day: /^\d{4}-\d{2}-\d{2}$/.test(str("tts_day", 10)) ? str("tts_day", 10) : "",
+    tts_count: Number.isInteger(r.tts_count) && (r.tts_count as number) >= 0 ? (r.tts_count as number) : 0,
     twilio_number: phone("twilio_number"),
     owner_phone: phone("owner_phone"),
   };
@@ -136,6 +148,18 @@ export function israelClock(now: Date): { day: number; minutes: number } {
   const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
   const day = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(get("weekday"));
   return { day, minutes: Number(get("hour")) * 60 + Number(get("minute")) };
+}
+
+/** Today's date in Israel, YYYY-MM-DD. */
+export function israelDate(now: Date): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jerusalem", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+
+/** Takes made today, and whether one more is allowed. */
+export function ttsUsage(s: Pick<MissedCallSettings, "tts_day" | "tts_count">, now: Date): { today: string; used: number; allowed: boolean } {
+  const today = israelDate(now);
+  const used = s.tts_day === today ? s.tts_count : 0;
+  return { today, used, allowed: used < TTS_DAILY_LIMIT };
 }
 
 const toMinutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
