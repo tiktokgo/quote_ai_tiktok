@@ -34,6 +34,9 @@ export interface MissedCallSettings {
   audio_url: string;
   /** The line audio_url was made from; when `say` changes, the recording is made again. */
   audio_text: string;
+  /** The last ▶️ take (stored), and the voice + line it was made from — reused by the next save. */
+  preview_url: string;
+  preview_key: string;
   /** The Twilio number the owner forwards to (digits). */
   twilio_number: string;
   /** The owner's own mobile (digits): never messaged, and matched against Twilio's ForwardedFrom. */
@@ -59,10 +62,14 @@ export const DEFAULT_SETTINGS: MissedCallSettings = {
   voice: "marin",
   audio_url: "",
   audio_text: "",
+  preview_url: "",
+  preview_key: "",
   twilio_number: "",
   owner_phone: "",
 };
 
+/** Only files of our own bucket may be played. */
+const AUDIO_URL = /^https:\/\/[^/]+\/storage\/v1\/object\/public\/wa-audio\/[\w/.-]+$/;
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** Turn whatever came from the panel (or the DB) into valid settings; throws with a short code on bad input. */
@@ -105,8 +112,10 @@ export function sanitizeSettings(raw: unknown): MissedCallSettings {
     mobile_only: r.mobile_only !== false,
     say: typeof r.say === "string" ? str("say", 300) : DEFAULT_SETTINGS.say,
     voice: r.voice === "upload" || isVoice(r.voice) ? r.voice : DEFAULT_SETTINGS.voice,
-    audio_url: /^https:\/\/[^/]+\/storage\/v1\/object\/public\/wa-audio\/[\w/.-]+$/.test(str("audio_url", 500)) ? str("audio_url", 500) : "",
+    audio_url: AUDIO_URL.test(str("audio_url", 500)) ? str("audio_url", 500) : "",
     audio_text: str("audio_text", 300),
+    preview_url: AUDIO_URL.test(str("preview_url", 500)) ? str("preview_url", 500) : "",
+    preview_key: str("preview_key", 400),
     twilio_number: phone("twilio_number"),
     owner_phone: phone("owner_phone"),
   };

@@ -14,7 +14,7 @@ import { getBusiness, getConversation, pauseForOwner, resetConversation, saveBus
 import { PROFESSIONS, GENERAL } from "@/lib/wa-cloud/receptionist/professions";
 import { handleMissedCall, recentCalls, saveSettings, settingsOf } from "@/lib/wa-cloud/missed-call/handle";
 import { sanitizeSettings, validTemplateText } from "@/lib/wa-cloud/missed-call/settings";
-import { audioKind, isVoice, MAX_UPLOAD_BYTES, speak, storeAudio, VOICES } from "@/lib/wa-cloud/missed-call/audio";
+import { allVoices, audioKind, isVoice, MAX_UPLOAD_BYTES, speak, storeAudio } from "@/lib/wa-cloud/missed-call/audio";
 
 /**
  * Back end of the /wa-cloud demo page (App Review videos). Closed with WA_CLOUD_DEMO_KEY (header x-demo-key).
@@ -126,7 +126,7 @@ export async function POST(req: Request) {
           settings: business ? settingsOf(business) : sanitizeSettings({}),
           calls: business ? await recentCalls(cfg.phoneNumberId) : [],
           twilio_ready: !!process.env.TWILIO_AUTH_TOKEN,
-          voices: VOICES,
+          voices: await allVoices(),
         });
       }
       case "save_missed_call": {
@@ -142,6 +142,8 @@ export async function POST(req: Request) {
         const before = current ? settingsOf(current) : null;
         settings.audio_url = before?.audio_url ?? "";
         settings.audio_text = before?.audio_text ?? "";
+        settings.preview_url = before?.preview_url ?? "";
+        settings.preview_key = before?.preview_key ?? "";
         let warning: string | undefined;
         if (settings.voice !== "upload") {
           if (!settings.say) {
@@ -149,7 +151,9 @@ export async function POST(req: Request) {
             settings.audio_text = "";
           } else if (!settings.audio_url || settings.audio_text !== settings.say || before?.voice !== settings.voice) {
             try {
-              settings.audio_url = await storeAudio(cfg.phoneNumberId, await speak(settings.say, settings.voice), "mp3");
+              // The last ▶️ of exactly this line and voice is already stored: use it, don't pay for it twice.
+              const previewed = before?.preview_url && before.preview_key === `${settings.voice}\n${settings.say}`;
+              settings.audio_url = previewed ? before.preview_url : await storeAudio(cfg.phoneNumberId, await speak(settings.say, settings.voice), "mp3");
               settings.audio_text = settings.say;
             } catch (e) {
               console.error("missed-call tts:", e instanceof Error ? e.message : e);
@@ -168,12 +172,24 @@ export async function POST(req: Request) {
         return json({ ok: true, settings, warning });
       }
       case "tts_preview": {
-        // ▶️ in the panel: the line in the chosen voice, before saving. Not stored.
+        // ▶️ in the panel: the line in the chosen voice, before saving.
         const text = str("text").slice(0, 300);
         const voice = str("voice");
         if (!text) return json({ error: "bad_text" }, 400);
         if (!isVoice(voice)) return json({ error: "bad_voice" }, 400);
-        const mp3 = await speak(text, voice);
+        let mp3: Buffer;
+        try {
+          mp3 = await speak(text, voice);
+        } catch (e) {
+          console.error("missed-call tts preview:", e instanceof Error ? e.message : e);
+          return json({ error: "tts_failed", detail: e instanceof Error ? e.message.slice(0, 200) : "tts_failed" }, 502);
+        }
+        // Keep this take: "שמירה" right after uses it instead of making (and paying for) it again.
+        const business = await getBusiness(cfg.phoneNumberId);
+        if (business) {
+          const url = await storeAudio(cfg.phoneNumberId, mp3, "mp3");
+          await saveSettings(cfg.phoneNumberId, { ...settingsOf(business), preview_url: url, preview_key: `${voice}\n${text}` });
+        }
         return json({ ok: true, audio: `data:audio/mpeg;base64,${mp3.toString("base64")}` });
       }
       case "upload_audio": {
