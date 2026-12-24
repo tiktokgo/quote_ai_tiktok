@@ -30,8 +30,8 @@ export interface VoiceOption { key: string; label: string }
 let elevenCache: { at: number; voices: VoiceOption[] } | null = null;
 
 /**
- * The voices in Tiktok's ElevenLabs account ("My Voices" + the default ones), for the panel's list.
- * A Hebrew voice from ElevenLabs' Voice Library shows up here once it is added to My Voices.
+ * The HEBREW voices in Tiktok's ElevenLabs account, for the panel's list. A Hebrew voice from ElevenLabs'
+ * Voice Library shows up here once it is added to My Voices; the English default voices are left out.
  * Empty when ELEVENLABS_API_KEY is missing or the call fails. Cached for 5 minutes.
  */
 export async function elevenVoices(): Promise<VoiceOption[]> {
@@ -41,14 +41,16 @@ export async function elevenVoices(): Promise<VoiceOption[]> {
   try {
     const res = await fetch("https://api.elevenlabs.io/v2/voices?page_size=100", { headers: { "xi-api-key": key }, signal: AbortSignal.timeout(8000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const j = (await res.json()) as { voices?: { voice_id: string; name: string; category?: string; labels?: Record<string, string> }[] };
-    const mine = (c?: string) => (c === "premade" ? 1 : 0);
+    const j = (await res.json()) as {
+      voices?: { voice_id: string; name: string; labels?: Record<string, string>; verified_languages?: { language?: string }[] }[];
+    };
+    const hebrew = (v: NonNullable<typeof j.voices>[number]) =>
+      v.labels?.language === "he" || (v.verified_languages ?? []).some((l) => l.language === "he") || /hebrew|israeli/i.test(v.name);
     const voices = (j.voices ?? [])
-      .filter((v) => /^[A-Za-z0-9]{10,40}$/.test(v.voice_id))
-      .sort((a, b) => mine(a.category) - mine(b.category))
+      .filter((v) => /^[A-Za-z0-9]{10,40}$/.test(v.voice_id) && hebrew(v))
       .map((v) => {
         const g = v.labels?.gender === "female" ? "אישה" : v.labels?.gender === "male" ? "גבר" : "";
-        return { key: `el:${v.voice_id}`, label: `ElevenLabs · ${v.name.slice(0, 40)}${g ? ` (${g})` : ""}` };
+        return { key: `el:${v.voice_id}`, label: `${v.name.split(" - ")[0].slice(0, 30)}${g ? ` (${g})` : ""}` };
       });
     elevenCache = { at: Date.now(), voices };
     return voices;
@@ -58,9 +60,10 @@ export async function elevenVoices(): Promise<VoiceOption[]> {
   }
 }
 
-/** All voices for the panel: ElevenLabs first (better Hebrew), then OpenAI. */
+/** The voices for the panel: the Hebrew ElevenLabs ones; OpenAI's only while there are none (no key, or the call failed). */
 export async function allVoices(): Promise<VoiceOption[]> {
-  return [...(await elevenVoices()), ...OPENAI_VOICES.map((v) => ({ key: v.key, label: `OpenAI · ${v.label}` }))];
+  const eleven = await elevenVoices();
+  return eleven.length ? eleven : OPENAI_VOICES.map((v) => ({ key: v.key, label: v.label }));
 }
 
 const INSTRUCTIONS =

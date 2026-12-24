@@ -113,6 +113,9 @@ export default function WaMissedCallPanel({ call, to, ready }: { call: Call; to:
       setVoices((d.voices as { key: string; label: string }[]) ?? []);
       if (withForm) {
         const st = d.settings as Settings;
+        // A voice that is no longer offered (e.g. OpenAI, once the Hebrew ElevenLabs voices are there) → the first one offered.
+        const list = (d.voices as { key: string }[]) ?? [];
+        if (st.voice !== "upload" && list.length && !list.some((x) => x.key === st.voice)) st.voice = list[0].key;
         setForm(st);
         setExcludeText(st.exclude.map(local).join("\n"));
         const t = await call({ action: "list_templates" });
