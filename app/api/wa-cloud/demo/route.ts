@@ -14,17 +14,21 @@ import { getBusiness, getConversation, pauseForOwner, resetConversation, saveBus
 import { PROFESSIONS, GENERAL } from "@/lib/wa-cloud/receptionist/professions";
 import { handleMissedCall, recentCalls, saveSettings, settingsOf } from "@/lib/wa-cloud/missed-call/handle";
 import { sanitizeSettings, validTemplateText } from "@/lib/wa-cloud/missed-call/settings";
+import { audioKind, isVoice, MAX_UPLOAD_BYTES, speak, storeAudio, VOICES } from "@/lib/wa-cloud/missed-call/audio";
 
 /**
  * Back end of the /wa-cloud demo page (App Review videos). Closed with WA_CLOUD_DEMO_KEY (header x-demo-key).
  * Uses only the env test number and WhatsApp account — never ManyChat or Tiktok's own number.
  * POST { action: "send_template" | "send_text" | "messages" | "create_template" | "list_templates"
  *        | "receptionist" | "save_business" | "reset_conversation"
- *        | "missed_call" | "save_missed_call" | "create_missed_template" | "simulate_missed_call", ... }
+ *        | "missed_call" | "save_missed_call" | "create_missed_template" | "simulate_missed_call"
+ *        | "tts_preview" | "upload_audio", ... }
  * send_text is the owner writing himself, so the receptionist pauses in that conversation (2 hours).
  */
 
 export const dynamic = "force-dynamic";
+// Text-to-speech on save / preview takes a few seconds.
+export const maxDuration = 30;
 
 const json = (data: unknown, status = 200) => Response.json(data, { status });
 
@@ -122,6 +126,7 @@ export async function POST(req: Request) {
           settings: business ? settingsOf(business) : sanitizeSettings({}),
           calls: business ? await recentCalls(cfg.phoneNumberId) : [],
           twilio_ready: !!process.env.TWILIO_AUTH_TOKEN,
+          voices: VOICES,
         });
       }
       case "save_missed_call": {
@@ -132,12 +137,56 @@ export async function POST(req: Request) {
           return json({ error: e instanceof Error ? e.message : "bad_settings" }, 400);
         }
         if (!validTemplateText(settings.template_text)) return json({ error: "bad_template_text" }, 400);
+        // The recording is the server's business: keep the stored one, and make a new one when the line or voice changed.
+        const current = await getBusiness(cfg.phoneNumberId);
+        const before = current ? settingsOf(current) : null;
+        settings.audio_url = before?.audio_url ?? "";
+        settings.audio_text = before?.audio_text ?? "";
+        let warning: string | undefined;
+        if (settings.voice !== "upload") {
+          if (!settings.say) {
+            settings.audio_url = "";
+            settings.audio_text = "";
+          } else if (!settings.audio_url || settings.audio_text !== settings.say || before?.voice !== settings.voice) {
+            try {
+              settings.audio_url = await storeAudio(cfg.phoneNumberId, await speak(settings.say, settings.voice), "mp3");
+              settings.audio_text = settings.say;
+            } catch (e) {
+              console.error("missed-call tts:", e instanceof Error ? e.message : e);
+              warning = "tts_failed";
+            }
+          }
+        } else if (!settings.audio_url) {
+          warning = "no_recording";
+        }
         try {
           if (!(await saveSettings(cfg.phoneNumberId, settings))) return json({ error: "save_business_first" }, 400);
         } catch (e) {
           if (e instanceof Error && e.message === "twilio_number_taken") return json({ error: "twilio_number_taken" }, 400);
           throw e;
         }
+        return json({ ok: true, settings, warning });
+      }
+      case "tts_preview": {
+        // ▶️ in the panel: the line in the chosen voice, before saving. Not stored.
+        const text = str("text").slice(0, 300);
+        const voice = str("voice");
+        if (!text) return json({ error: "bad_text" }, 400);
+        if (!isVoice(voice)) return json({ error: "bad_voice" }, 400);
+        const mp3 = await speak(text, voice);
+        return json({ ok: true, audio: `data:audio/mpeg;base64,${mp3.toString("base64")}` });
+      }
+      case "upload_audio": {
+        // The owner's own recording (the panel converts it to WAV in the browser).
+        const raw = str("data").replace(/^data:[^,]*,/, "");
+        const bytes = Buffer.from(raw, "base64");
+        if (!bytes.length || bytes.length > MAX_UPLOAD_BYTES) return json({ error: "bad_audio_size" }, 400);
+        const kind = audioKind(bytes);
+        if (!kind) return json({ error: "bad_audio_type" }, 400);
+        const business = await getBusiness(cfg.phoneNumberId);
+        if (!business) return json({ error: "save_business_first" }, 400);
+        const settings = { ...settingsOf(business), voice: "upload" as const, audio_url: await storeAudio(cfg.phoneNumberId, bytes, kind), audio_text: "" };
+        await saveSettings(cfg.phoneNumberId, settings);
         return json({ ok: true, settings });
       }
       case "create_missed_template": {

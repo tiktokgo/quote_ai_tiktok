@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import s from "./WaCloudDemo.module.css";
 
 /**
@@ -22,6 +22,9 @@ interface Settings {
   exclude: string[];
   mobile_only: boolean;
   say: string;
+  voice: string;
+  audio_url: string;
+  audio_text: string;
   twilio_number: string;
   owner_phone: string;
 }
@@ -58,7 +61,36 @@ const ERRORS: Record<string, string> = {
   bad_owner_phone: "מספר הנייד של בעל העסק לא תקין",
   bad_hours: "שעות בפורמט 08:00",
   twilio_number_taken: "מספר ה-Twilio כבר משויך לעסק אחר",
+  bad_audio_size: "ההקלטה ארוכה מדי (עד 30 שניות)",
+  bad_audio_type: "סוג קובץ לא נתמך",
 };
+
+const MAX_SECONDS = 30;
+
+/** Any recording the browser can decode (iPhone m4a, Chrome webm, mp3…) → mono 8 kHz 16-bit WAV, which Twilio plays. */
+async function toWav(blob: Blob): Promise<Blob> {
+  const ctx = new AudioContext();
+  const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
+  await ctx.close();
+  const rate = 8000;
+  const seconds = Math.min(decoded.duration, MAX_SECONDS);
+  const off = new OfflineAudioContext(1, Math.ceil(seconds * rate), rate);
+  const src = off.createBufferSource();
+  src.buffer = decoded;
+  src.connect(off.destination);
+  src.start();
+  const pcm = (await off.startRendering()).getChannelData(0);
+  const buf = new ArrayBuffer(44 + pcm.length * 2);
+  const v = new DataView(buf);
+  const str = (o: number, t: string) => [...t].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  str(0, "RIFF"); v.setUint32(4, 36 + pcm.length * 2, true); str(8, "WAVE"); str(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true);
+  v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, "data"); v.setUint32(40, pcm.length * 2, true);
+  pcm.forEach((x, i) => v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, x)) * 0x7fff, true));
+  return new Blob([buf], { type: "audio/wav" });
+}
+
+const toDataUrl = (b: Blob) => new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = () => rej(r.error); r.readAsDataURL(b); });
 
 export default function WaMissedCallPanel({ call, to, ready }: { call: Call; to: string; ready: boolean }) {
   const [form, setForm] = useState<Settings | null>(null);
@@ -68,6 +100,9 @@ export default function WaMissedCallPanel({ call, to, ready }: { call: Call; to:
   const [twilioReady, setTwilioReady] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [voices, setVoices] = useState<{ key: string; label: string }[]>([]);
+  const [recording, setRecording] = useState(false);
+  const recorder = useRef<MediaRecorder | null>(null);
 
   const refresh = useCallback(async (withForm: boolean) => {
     if (!ready) return;
@@ -75,6 +110,7 @@ export default function WaMissedCallPanel({ call, to, ready }: { call: Call; to:
       const d = await call({ action: "missed_call" });
       setCalls((d.calls as CallRow[]) ?? []);
       setTwilioReady(d.twilio_ready === true);
+      setVoices((d.voices as { key: string; label: string }[]) ?? []);
       if (withForm) {
         const st = d.settings as Settings;
         setForm(st);
@@ -113,6 +149,33 @@ export default function WaMissedCallPanel({ call, to, ready }: { call: Call; to:
   const tplChip = !form.template_name ? null : !tpl ? s.chipPending : tpl.status === "APPROVED" ? s.chipApproved : tpl.status === "REJECTED" ? s.chipRejected : s.chipPending;
   const fwd = form.twilio_number ? `+${form.twilio_number}` : "<מספר Twilio>";
   const save = () => call({ action: "save_missed_call", settings: { ...form, exclude: excludeText } });
+  const playing = form.audio_url && (form.voice === "upload" || form.audio_text === form.say);
+  const voiceLabel = form.voice === "upload" ? "ההקלטה שלך" : voices.find((x) => x.key === form.voice)?.label ?? form.voice;
+
+  const uploadBlob = (blob: Blob) => act(async () => {
+    const wav = await toWav(blob);
+    const d = await call({ action: "upload_audio", data: await toDataUrl(wav) });
+    const st = d.settings as Settings;
+    setForm((f) => (f ? { ...f, voice: st.voice, audio_url: st.audio_url, audio_text: st.audio_text } : f));
+    return "ההקלטה נשמרה. מעכשיו היא מה שהמתקשרים שומעים";
+  });
+
+  async function toggleRecord() {
+    if (recording) { recorder.current?.stop(); return; }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const r = new MediaRecorder(stream);
+      const parts: Blob[] = [];
+      r.ondataavailable = (e) => parts.push(e.data);
+      r.onstop = () => { stream.getTracks().forEach((t) => t.stop()); setRecording(false); uploadBlob(new Blob(parts, { type: r.mimeType })); };
+      recorder.current = r;
+      r.start();
+      setRecording(true);
+      setTimeout(() => { if (r.state === "recording") r.stop(); }, MAX_SECONDS * 1000);
+    } catch {
+      setNote({ ok: false, text: "אין גישה למיקרופון. אפשר להעלות קובץ הקלטה במקום" });
+    }
+  }
 
   return (
     <section className={s.card}>
@@ -204,6 +267,41 @@ export default function WaMissedCallPanel({ call, to, ready }: { call: Call; to:
         <span className={s.label}>מה המתקשר שומע לפני שהשיחה מתנתקת (ריק = שקט)</span>
         <input dir="auto" className={s.input} value={form.say} onChange={(e) => set("say", e.target.value)} maxLength={300} />
       </label>
+      <div className={s.row} style={{ marginTop: 12, alignItems: "flex-end" }}>
+        <label className={s.field}>
+          <span className={s.label}>הקול</span>
+          <select className={s.input} value={form.voice} onChange={(e) => set("voice", e.target.value)}>
+            {voices.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
+            <option value="upload">ההקלטה שלי (בקול שלך)</option>
+          </select>
+        </label>
+        <div className={s.field}>
+          {form.voice === "upload" ? (
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button className={`${s.btn} ${s.btnSecondary}`} disabled={busy && !recording} onClick={toggleRecord}>
+                {recording ? "⏹ לעצור ולשמור" : "🎙 להקליט"}
+              </button>
+              <label className={`${s.btn} ${s.btnSecondary}`} style={{ cursor: "pointer" }}>
+                להעלות קובץ
+                <input type="file" accept="audio/*" hidden onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; if (file) uploadBlob(file); }} />
+              </label>
+            </div>
+          ) : (
+            <button className={`${s.btn} ${s.btnSecondary}`} disabled={busy || !form.say.trim()}
+              onClick={() => act(async () => {
+                const d = await call({ action: "tts_preview", text: form.say, voice: form.voice });
+                await new Audio(String(d.audio)).play();
+                return `מושמע בקול ${voiceLabel}. אם זה טוב, לוחצים "שמירה"`;
+              })}>
+              ▶️ להשמיע
+            </button>
+          )}
+        </div>
+      </div>
+      <p className={s.hint} style={{ marginTop: 8 }}>
+        {playing ? <>בשיחות מושמע עכשיו: {voiceLabel}. </> : form.say.trim() ? <>אחרי &quot;שמירה&quot; נוצרת הקלטה בקול שבחרת. עד אז מושמע הקול הרובוטי של Twilio. </> : <>ריק: המתקשר שומע שקט קצר. </>}
+        {form.audio_url && playing && <audio controls src={form.audio_url} style={{ verticalAlign: "middle", height: 32, maxWidth: "100%" }} />}
+      </p>
       <div className={s.row} style={{ marginTop: 12 }}>
         <label className={s.field}>
           <span className={s.label}>הנייד של בעל העסק</span>
@@ -221,7 +319,9 @@ export default function WaMissedCallPanel({ call, to, ready }: { call: Call; to:
             const st = d.settings as Settings;
             setForm(st);
             setExcludeText(st.exclude.map(local).join("\n"));
-            return "ההגדרות נשמרו";
+            if (d.warning === "tts_failed") throw new Error("ההגדרות נשמרו, אבל יצירת ההקלטה נכשלה. בינתיים מושמע הקול של Twilio");
+            if (d.warning === "no_recording") return "ההגדרות נשמרו. עוד אין הקלטה: הקליטו או העלו קובץ";
+            return form.say.trim() && form.voice !== "upload" ? "ההגדרות נשמרו, וההקלטה מוכנה" : "ההגדרות נשמרו";
           })}>
           שמירה
         </button>

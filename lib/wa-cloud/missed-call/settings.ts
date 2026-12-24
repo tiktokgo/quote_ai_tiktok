@@ -1,4 +1,5 @@
 import { normalizePhone } from "@/lib/wa-cloud/graph";
+import { isVoice, type VoiceKey } from "./audio";
 
 /**
  * "לא עניתם? וואטסאפ אוטומטי": the owner's mobile forwards unanswered calls to a Tiktok virtual number
@@ -27,6 +28,12 @@ export interface MissedCallSettings {
   mobile_only: boolean;
   /** What the caller hears before the call ends. Empty = a short silence, then hang up. */
   say: string;
+  /** Who says it: an OpenAI voice, or "upload" = the owner's own recording. */
+  voice: VoiceKey | "upload";
+  /** The recording played on calls (Supabase Storage, bucket wa-audio). Set by the server only. */
+  audio_url: string;
+  /** The line audio_url was made from; when `say` changes, the recording is made again. */
+  audio_text: string;
   /** The Twilio number the owner forwards to (digits). */
   twilio_number: string;
   /** The owner's own mobile (digits): never messaged, and matched against Twilio's ForwardedFrom. */
@@ -49,6 +56,9 @@ export const DEFAULT_SETTINGS: MissedCallSettings = {
   exclude: [],
   mobile_only: true,
   say: "שלום, לא הספקנו לענות. שלחנו לך הודעה בוואטסאפ. תודה.",
+  voice: "marin",
+  audio_url: "",
+  audio_text: "",
   twilio_number: "",
   owner_phone: "",
 };
@@ -93,7 +103,10 @@ export function sanitizeSettings(raw: unknown): MissedCallSettings {
     cooldown_days: Number.isFinite(cooldown) ? Math.min(Math.max(Math.round(cooldown), 0), 365) : DEFAULT_SETTINGS.cooldown_days,
     exclude: [...new Set(exclude)],
     mobile_only: r.mobile_only !== false,
-    say: str("say", 300),
+    say: typeof r.say === "string" ? str("say", 300) : DEFAULT_SETTINGS.say,
+    voice: r.voice === "upload" || isVoice(r.voice) ? r.voice : DEFAULT_SETTINGS.voice,
+    audio_url: /^https:\/\/[^/]+\/storage\/v1\/object\/public\/wa-audio\/[\w/.-]+$/.test(str("audio_url", 500)) ? str("audio_url", 500) : "",
+    audio_text: str("audio_text", 300),
     twilio_number: phone("twilio_number"),
     owner_phone: phone("owner_phone"),
   };
@@ -151,6 +164,12 @@ export function decide(
   if (ctx.windowOpen) return { send: true, via: "text" };
   if (!s.template_name) return { send: false, reason: "no_template" };
   return { send: true, via: "template" };
+}
+
+/** The recording to play, when it matches the current line (or is the owner's own); null = speak `say` with Twilio's voice. */
+export function playableAudio(s: MissedCallSettings): string | null {
+  if (!s.audio_url) return null;
+  return s.voice === "upload" || s.audio_text === s.say ? s.audio_url : null;
 }
 
 /** The message as the customer sees it ({{1}} filled), for the conversation log the bot reads. */

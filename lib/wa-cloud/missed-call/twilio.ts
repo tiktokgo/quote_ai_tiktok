@@ -19,14 +19,16 @@ export function validTwilioSignature(authToken: string, url: string, params: Rec
 const escapeXml = (s: string) => s.replace(/[<>&'"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" })[c]!);
 
 /**
- * What the caller hears: the business's short line in Hebrew, then the call ends.
- * The voice can be changed with TWILIO_SAY_VOICE (not verified yet that Twilio's Hebrew voice sounds right).
+ * What the caller hears, then the call ends: the business's recording when there is one (natural voice),
+ * else the line in Twilio's own Hebrew voice (robotic; TWILIO_SAY_VOICE changes it), else a short silence.
  */
-export function twimlSayAndHangup(say: string): string {
+export function twimlSayAndHangup(say: string, audioUrl: string | null = null): string {
   const voice = process.env.TWILIO_SAY_VOICE || "Google.he-IL-Standard-A";
-  const body = say.trim()
-    ? `<Say language="he-IL" voice="${escapeXml(voice)}">${escapeXml(say.trim())}</Say>`
-    : `<Pause length="1"/>`;
+  const body = audioUrl
+    ? `<Play>${escapeXml(audioUrl)}</Play>`
+    : say.trim()
+      ? `<Say language="he-IL" voice="${escapeXml(voice)}">${escapeXml(say.trim())}</Say>`
+      : `<Pause length="1"/>`;
   return `<?xml version="1.0" encoding="UTF-8"?><Response>${body}<Hangup/></Response>`;
 }
 
