@@ -1,4 +1,5 @@
-import { envConfig, sendText } from "@/lib/wa-cloud/graph";
+import { sendText } from "@/lib/wa-cloud/graph";
+import { configFor } from "@/lib/wa-cloud/connections";
 import { recentMessages, saveMessage } from "@/lib/wa-cloud/store";
 import { getBusiness, getConversation, isPaused, newConversation, saveConversation, OWNER_PAUSE_MS } from "./db";
 import { runTurn } from "./engine";
@@ -12,8 +13,8 @@ import { saveToTiktok } from "./pricing";
  * - Dedupe: Meta retries webhooks; a message id that was already answered is skipped.
  * - The owner first: if the owner replied in the last 2 hours, or the bot handed the conversation over,
  *   the bot stays quiet.
- * - Only the number whose token Tiktok holds is answered. Until Embedded Signup stores a token per
- *   business, that is the env number (the test number).
+ * - Only a number whose token Tiktok holds is answered: the env test number, or a business that connected
+ *   through Embedded Signup (lib/wa-cloud/connections.ts).
  */
 
 const DEBOUNCE_MS = 4000;
@@ -41,8 +42,8 @@ function bodyOf(m: { body?: string | null; kind?: string | null }): string {
 
 export async function handleIncoming(msg: Incoming, opts: { debounceMs?: number } = {}): Promise<string> {
   if (!ANSWERABLE.has(msg.kind)) return "skip:kind";
-  const cfg = envConfig();
-  if (!cfg || cfg.phoneNumberId !== msg.phoneNumberId) return "skip:no_token";
+  const cfg = await configFor(msg.phoneNumberId);
+  if (!cfg) return "skip:no_token";
 
   const business = await getBusiness(msg.phoneNumberId);
   if (!business?.enabled) return "skip:disabled";

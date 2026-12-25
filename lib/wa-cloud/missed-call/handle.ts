@@ -1,4 +1,5 @@
-import { envConfig, normalizePhone, sendTemplate, sendText } from "@/lib/wa-cloud/graph";
+import { normalizePhone, sendTemplate, sendText } from "@/lib/wa-cloud/graph";
+import { configFor } from "@/lib/wa-cloud/connections";
 import { recentMessages, rest, saveMessage } from "@/lib/wa-cloud/store";
 import type { Business } from "@/lib/wa-cloud/receptionist/db";
 import { decide, renderTemplate, sanitizeSettings, type MissedCallSettings } from "./settings";
@@ -135,9 +136,9 @@ export async function handleMissedCall(call: MissedCall, business: Business, opt
 }
 
 async function send(call: MissedCall, business: Business, caller: string | null): Promise<string> {
-  const cfg = envConfig();
-  // Until Embedded Signup stores a token per business, only the env number can send.
-  if (!cfg || cfg.phoneNumberId !== business.phone_number_id) return "skip:no_token";
+  // The env test number, or a business that connected its number (Embedded Signup).
+  const cfg = await configFor(business.phone_number_id);
+  if (!cfg) return "skip:no_token";
   const s = settingsOf(business);
 
   const d = decide(s, caller, {

@@ -3,6 +3,8 @@ import { safeEqual } from "@/lib/auth";
 import { after } from "next/server";
 import { saveMessage } from "@/lib/wa-cloud/store";
 import { handleIncoming, type Incoming } from "@/lib/wa-cloud/receptionist/run";
+import { pauseForOwner } from "@/lib/wa-cloud/receptionist/db";
+import { removeConnections } from "@/lib/wa-cloud/connections";
 
 /**
  * Webhook of the "תיקתוק" Meta app (WhatsApp Cloud API). Set in Meta → WhatsApp → Configuration:
@@ -12,6 +14,10 @@ import { handleIncoming, type Incoming } from "@/lib/wa-cloud/receptionist/run";
  * POST = incoming messages and delivery statuses, signed with the app secret (X-Hub-Signature-256).
  * Every message is recorded; incoming customer messages are then answered by the receptionist
  * (lib/wa-cloud/receptionist) after the 200 has gone back to Meta.
+ * Fields (Meta → WhatsApp → Configuration → Webhook fields): messages; smb_message_echoes (coexistence: the
+ * owner wrote from the WhatsApp Business app → recorded, and the bot keeps quiet in that chat for 2 hours);
+ * account_update (PARTNER_REMOVED / ACCOUNT_OFFBOARDED → the business's token is deleted).
+ * history and smb_app_state_sync (the one-time coexistence sync) are acknowledged and NOT stored.
  */
 
 export const dynamic = "force-dynamic";
@@ -33,9 +39,13 @@ export async function GET(req: Request) {
 interface WebhookBody {
   object?: string;
   entry?: {
+    id?: string;
     changes?: {
       field?: string;
       value?: {
+        event?: string;
+        waba_info?: { waba_id?: string };
+        message_echoes?: { from?: string; to?: string; id?: string; type?: string; text?: { body?: string } }[];
         metadata?: { phone_number_id?: string };
         messages?: { from?: string; id?: string; type?: string; text?: { body?: string }; button?: { text?: string }; interactive?: { button_reply?: { title?: string }; list_reply?: { title?: string } } }[];
         statuses?: { id?: string; status?: string; recipient_id?: string }[];
@@ -72,7 +82,29 @@ export async function POST(req: Request) {
   const incoming: Incoming[] = [];
   for (const entry of body.entry ?? []) {
     for (const change of entry.changes ?? []) {
-      if (change.field !== "messages" || !change.value) continue;
+      if (!change.value) continue;
+      if (change.field === "account_update") {
+        const event = change.value.event ?? "";
+        // PARTNER_REMOVED: entry.id is the partner; the account is in waba_info. ACCOUNT_OFFBOARDED: entry.id is the account.
+        const wabaId = change.value.waba_info?.waba_id ?? (event === "ACCOUNT_OFFBOARDED" ? entry.id : undefined);
+        if ((event === "PARTNER_REMOVED" || event === "ACCOUNT_OFFBOARDED") && wabaId && /^\d+$/.test(wabaId)) {
+          writes.push(removeConnections({ wabaId }).then(
+            (n) => console.log(`[wa-cloud] ${event}: account ${wabaId}, ${n} token(s) deleted`),
+            (e) => console.error("[wa-cloud] token delete failed:", e instanceof Error ? e.message : e),
+          ));
+        }
+        continue;
+      }
+      if (change.field === "smb_message_echoes") {
+        const pnid = change.value.metadata?.phone_number_id ?? "";
+        for (const m of change.value.message_echoes ?? []) {
+          if (!pnid || !m.to) continue;
+          writes.push(saveMessage({ phone_number_id: pnid, customer: m.to, direction: "out", kind: "owner", body: m.text?.body ?? `[${m.type ?? "הודעה"}]`, wa_message_id: m.id }));
+          writes.push(pauseForOwner(pnid, m.to).catch((e) => console.error("[wa-cloud] pause:", e instanceof Error ? e.message : e)));
+        }
+        continue;
+      }
+      if (change.field !== "messages") continue;
       const phoneNumberId = change.value.metadata?.phone_number_id ?? "";
       if (!phoneNumberId) continue;
 

@@ -30,7 +30,7 @@ export class GraphError extends Error {
 }
 
 async function graph<T>(token: string, path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
-  const version = process.env.WA_CLOUD_GRAPH_VERSION || DEFAULT_VERSION;
+  const version = graphVersion();
   const res = await fetch(`https://graph.facebook.com/${version}/${path}`, {
     method: init.method ?? "GET",
     headers: { Authorization: `Bearer ${token}`, ...(init.body ? { "Content-Type": "application/json" } : {}) },
@@ -97,6 +97,62 @@ export async function createTemplate(
 export async function listTemplates(cfg: CloudConfig): Promise<TemplateInfo[]> {
   const r = await graph<{ data?: TemplateInfo[] }>(cfg.token, `${cfg.wabaId}/message_templates?fields=id,name,status,category,language&limit=50`);
   return r.data ?? [];
+}
+
+// ── Embedded Signup (a business connects its own number) ────────────────────────────────────────────
+
+export const graphVersion = () => process.env.WA_CLOUD_GRAPH_VERSION || DEFAULT_VERSION;
+
+/** The code from FB.login (valid 5 minutes) → the business's token. Server to server only: uses the app secret. */
+export async function exchangeCode(code: string): Promise<string> {
+  const appId = process.env.META_APP_ID;
+  const secret = process.env.META_APP_SECRET;
+  if (!appId || !secret) throw new Error("not_configured");
+  const q = new URLSearchParams({ client_id: appId, client_secret: secret, code });
+  const res = await fetch(`https://graph.facebook.com/${graphVersion()}/oauth/access_token?${q}`, { signal: AbortSignal.timeout(10000) });
+  const text = await res.text();
+  let j: { access_token?: string; error?: { message?: string } } = {};
+  try { j = JSON.parse(text); } catch { /* below */ }
+  if (!res.ok || !j.access_token) throw new GraphError(res.status, j.error?.message ?? "no_token");
+  return j.access_token;
+}
+
+export interface WabaNumber {
+  id: string;
+  display_phone_number?: string;
+  verified_name?: string;
+  /** true = the number also stays on the WhatsApp Business app (coexistence). */
+  is_on_biz_app?: boolean;
+  platform_type?: string;
+}
+
+/** The numbers of a WhatsApp account, as the business's token sees them (also proves the token reaches that account). */
+export async function wabaNumbers(token: string, wabaId: string): Promise<WabaNumber[]> {
+  const r = await graph<{ data?: WabaNumber[] }>(token, `${wabaId}/phone_numbers?fields=id,display_phone_number,verified_name,is_on_biz_app,platform_type`);
+  return r.data ?? [];
+}
+
+/** Our app gets the account's webhooks (messages, echoes, account_update). */
+export async function subscribeApp(token: string, wabaId: string): Promise<void> {
+  await graph(token, `${wabaId}/subscribed_apps`, { method: "POST" });
+}
+
+export async function unsubscribeApp(token: string, wabaId: string): Promise<void> {
+  await graph(token, `${wabaId}/subscribed_apps`, { method: "DELETE" });
+}
+
+/** A new number (not coexistence) is registered on the Cloud API with a 6-digit two-step PIN. */
+export async function registerNumber(token: string, phoneNumberId: string, pin: string): Promise<void> {
+  await graph(token, `${phoneNumberId}/register`, { method: "POST", body: { messaging_product: "whatsapp", pin } });
+}
+
+/** Coexistence: ask the WhatsApp Business app to share contacts / chat history. Once each, within 24h of connecting. */
+export async function syncSmbData(token: string, phoneNumberId: string, syncType: "smb_app_state_sync" | "history"): Promise<string> {
+  const r = await graph<{ request_id?: string }>(token, `${phoneNumberId}/smb_app_data`, {
+    method: "POST",
+    body: { messaging_product: "whatsapp", sync_type: syncType },
+  });
+  return r.request_id ?? "";
 }
 
 /** Digits only, 8–15 long (E.164 without +). A leading 0 of an Israeli number becomes 972. */
