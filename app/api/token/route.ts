@@ -29,6 +29,8 @@ export async function POST(req: NextRequest) {
     scope?: string;
     /** With scope "mcp": which Bubble database the link saves into. Anything containing "test" = version-test. */
     env?: string;
+    /** With scope "receptionist": the user's AI receptionist subscription, "active" / "trial" / anything else = none. */
+    ai_receptionist?: string;
   };
 
   try {
@@ -73,6 +75,35 @@ export async function POST(req: NextRequest) {
       { expiresIn: Math.round(mcpHours * 3600) },
     );
     return new Response(JSON.stringify({ token: mcpToken, url: `/connect?token=${mcpToken}` }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  // The AI receptionist portal (/receptionist, lib/wa-cloud/portal.ts): who the business is and whether it has
+  // the feature. Short-lived (1 hour by default, 4 at most), so a token minted while the subscription was active
+  // stops working soon after it ends. The portal accepts only this scope.
+  if (body.scope === "receptionist") {
+    if (typeof body.user_id !== "string" || !body.user_id.trim() || !body.company_name) {
+      return new Response(JSON.stringify({ error: "user_id and company_name are required" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    const rHours = Math.min(Math.max(Number(body.expiresInHours ?? 1) || 1, 0.1), 4);
+    const rToken = jwt.sign(
+      {
+        scope: "receptionist",
+        user_id: body.user_id.trim(),
+        company_name: body.company_name,
+        industry: body.industry ?? "",
+        phone: body.phone ?? "",
+        ai_receptionist: typeof body.ai_receptionist === "string" ? body.ai_receptionist.trim().toLowerCase() : "",
+      },
+      jwtSecret,
+      { expiresIn: Math.round(rHours * 3600) },
+    );
+    return new Response(JSON.stringify({ token: rToken, url: `/receptionist?token=${rToken}` }), {
       status: 200,
       headers: { "Content-Type": "application/json" },
     });

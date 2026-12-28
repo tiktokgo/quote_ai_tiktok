@@ -1,15 +1,14 @@
 import jwt from "jsonwebtoken";
-import { verifyToken } from "@/lib/verifyToken";
 import { normalizePhone } from "@/lib/wa-cloud/graph";
 import { rest } from "@/lib/wa-cloud/store";
 import { SAY_MAX } from "@/lib/wa-cloud/missed-call/settings";
 
 /**
- * The in-app portal ("מזכירת AI" in Tiktok): Bubble opens /receptionist?token=<JWT> in an iframe, with the same
- * signed token it already makes for the quote chat (/v2): company_name, industry, user_id, phone…
- * One extra claim says whether the business has the feature:
+ * The in-app portal ("מזכירת AI" in Tiktok): Bubble asks POST /api/token for a token with scope "receptionist"
+ * (user_id, company_name, industry, phone, ai_receptionist) and opens /receptionist?token=<JWT> in an iframe.
  *   ai_receptionist: "active" | "trial"     (anything else / missing = not entitled)
  * Without it a business can look, but not connect a number or turn the bot / missed-call message on.
+ * Only this scope is accepted: a chat token (/v2, up to 30 days) cannot open the portal.
  */
 
 export interface PortalCaller {
@@ -24,18 +23,27 @@ export interface PortalCaller {
 const ENTITLED = new Set(["active", "trial"]);
 
 export function callerFromToken(token: string): PortalCaller | { error: string } {
-  const v = verifyToken(token);
-  if (!v.valid) return { error: v.reason };
-  const p = v.payload;
-  // verifyToken keeps only the chat claims; the signature is already checked, so the extra claim is read from the same token.
-  const claims = jwt.decode(token) as { ai_receptionist?: unknown } | null;
-  if (!p.user_id || !/^[\w-]{5,64}$/.test(p.user_id)) return { error: "Token has no user_id" };
+  const secret = process.env.JWT_SECRET;
+  if (!secret) return { error: "JWT_SECRET not configured" };
+  if (!token) return { error: "Missing token" };
+  let p: Record<string, unknown>;
+  try {
+    p = jwt.verify(token, secret, { algorithms: ["HS256"] }) as Record<string, unknown>;
+  } catch (err) {
+    return { error: `Token error: ${err instanceof Error ? err.message : String(err)}` };
+  }
+  if (p.scope !== "receptionist") return { error: "Not a receptionist token" };
+  const userId = typeof p.user_id === "string" ? p.user_id : "";
+  if (!/^[\w-]{5,64}$/.test(userId)) return { error: "Token has no user_id" };
+  const companyName = typeof p.company_name === "string" ? p.company_name.trim().slice(0, 120) : "";
+  if (!companyName) return { error: "Token missing company_name" };
+  const status = typeof p.ai_receptionist === "string" ? p.ai_receptionist.trim().toLowerCase() : "";
   return {
-    userId: p.user_id,
-    companyName: String(p.company_name).trim().slice(0, 120),
-    industry: String(p.industry ?? "").trim(),
-    phone: (p.phone && normalizePhone(String(p.phone))) || "",
-    entitled: typeof claims?.ai_receptionist === "string" && ENTITLED.has(claims.ai_receptionist.trim().toLowerCase()),
+    userId,
+    companyName,
+    industry: typeof p.industry === "string" ? p.industry.trim() : "",
+    phone: (typeof p.phone === "string" && p.phone && normalizePhone(p.phone)) || "",
+    entitled: ENTITLED.has(status),
   };
 }
 
