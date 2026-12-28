@@ -1,0 +1,69 @@
+import { runAction } from "@/lib/wa-cloud/actions";
+import { configFor, connectionsOf, publicConnection } from "@/lib/wa-cloud/connections";
+import { normalizePhone } from "@/lib/wa-cloud/graph";
+import { callerFromRequest, recentConversations } from "@/lib/wa-cloud/portal";
+import { getBusiness } from "@/lib/wa-cloud/receptionist/db";
+import { recentMessages } from "@/lib/wa-cloud/store";
+
+/**
+ * Back end of the in-app portal (/receptionist, in a Bubble iframe). Authorization: Bearer <Bubble JWT>.
+ * Everything is scoped to the caller's own connected number (wa_cloud_connections.bubble_user_id).
+ * POST { action: "state" } → who, entitled, the connection (no token), the business row.
+ *      { action: "conversations" } | { action: "messages", customer }
+ *      { action: <one of SHARED> … } → the same handlers as the demo page (lib/wa-cloud/actions.ts), mode "portal".
+ * Connecting / disconnecting the number goes through /api/wa-cloud/signup with the same token.
+ */
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 30;
+
+const json = (data: unknown, status = 200) => Response.json(data, { status });
+
+const SHARED = new Set([
+  "receptionist", "save_business", "missed_call", "save_missed_call", "tts_preview", "upload_audio",
+  "create_missed_template", "simulate_missed_call", "list_templates",
+]);
+/** Actions that turn something on / cost money: entitled businesses only. */
+const NEEDS_ENTITLEMENT = new Set(["save_business", "save_missed_call", "tts_preview", "upload_audio", "create_missed_template", "simulate_missed_call"]);
+
+export async function POST(req: Request) {
+  const caller = callerFromRequest(req);
+  if ("error" in caller) return json({ error: "unauthorized", detail: caller.error }, 401);
+
+  let b: Record<string, unknown>;
+  try {
+    b = (await req.json()) as Record<string, unknown>;
+  } catch {
+    return json({ error: "bad_json" }, 400);
+  }
+
+  try {
+    const conn = (await connectionsOf(caller.userId))[0] ?? null;
+    if (b.action === "state") {
+      return json({
+        ok: true,
+        caller: { companyName: caller.companyName, industry: caller.industry, phone: caller.phone, entitled: caller.entitled },
+        connection: conn ? publicConnection(conn) : null,
+        business: conn ? await getBusiness(conn.phone_number_id) : null,
+      });
+    }
+    if (!conn) return json({ error: "not_connected" }, 400);
+    const cfg = await configFor(conn.phone_number_id);
+    if (!cfg) return json({ error: "not_connected" }, 400);
+
+    if (b.action === "conversations") {
+      return json({ ok: true, conversations: await recentConversations(conn.phone_number_id) });
+    }
+    if (b.action === "messages") {
+      const customer = normalizePhone(typeof b.customer === "string" ? b.customer : "");
+      if (!customer) return json({ error: "bad_phone" }, 400);
+      return json({ ok: true, messages: await recentMessages(conn.phone_number_id, customer, 60) });
+    }
+    if (typeof b.action !== "string" || !SHARED.has(b.action)) return json({ error: "bad_action" }, 400);
+    if (NEEDS_ENTITLEMENT.has(b.action) && !caller.entitled) return json({ error: "not_entitled" }, 403);
+    return runAction(b, { cfg, mode: "portal", userId: caller.userId });
+  } catch (e) {
+    console.error("[wa-cloud/portal]", e instanceof Error ? e.message : e);
+    return json({ error: "server" }, 500);
+  }
+}

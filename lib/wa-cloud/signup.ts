@@ -1,6 +1,8 @@
 import { randomInt } from "crypto";
-import { exchangeCode, GraphError, registerNumber, subscribeApp, syncSmbData, unsubscribeApp, wabaNumbers } from "@/lib/wa-cloud/graph";
+import { createTemplate, exchangeCode, GraphError, listTemplates, registerNumber, subscribeApp, syncSmbData, unsubscribeApp, wabaNumbers } from "@/lib/wa-cloud/graph";
 import { getBusiness, saveBusiness } from "@/lib/wa-cloud/receptionist/db";
+import { DEFAULT_TEMPLATE_TEXT, sanitizeSettings } from "@/lib/wa-cloud/missed-call/settings";
+import { defaultGreeting, professionFromIndustry } from "@/lib/wa-cloud/portal";
 import { getConnection, open, removeConnections, saveConnection, seal, updateConnection, type Connection } from "./connections";
 
 /**
@@ -13,7 +15,12 @@ import { getConnection, open, removeConnections, saveConnection, seal, updateCon
  *  - coexistence (the number stays on the WhatsApp Business app): no register; ask for the contacts and
  *    history sync, once each, within 24 hours.
  * The business row (receptionist settings) is created disabled: the owner sets it up before the bot answers.
+ * What Tiktok already knows (from the Bubble token) fills it in: the name, the profession from the industry,
+ * the missed-call greeting with the name, the owner's mobile. The missed-call template (MISSED_TEMPLATE) is
+ * submitted to Meta on the business's own account right away, so it is approved by the time the owner looks.
  */
+
+export const MISSED_TEMPLATE = "missed_call_1";
 
 export interface SignupInput {
   code: string;
@@ -22,6 +29,10 @@ export interface SignupInput {
   phoneNumberId?: string;
   coexistence: boolean;
   bubbleUserId: string | null;
+  /** From the Bubble token, when the business connects from the portal. */
+  companyName?: string;
+  industry?: string;
+  ownerPhone?: string;
 }
 
 export interface SignupResult {
@@ -109,19 +120,36 @@ export async function connectBusiness(input: SignupInput): Promise<SignupResult>
     }
   }
 
+  const companyName = input.companyName?.trim() || conn.verified_name;
+
+  // The missed-call template on the business's own account (once; a reconnect finds it there).
+  await step("missed_template", async () => {
+    const existing = await listTemplates({ token, phoneNumberId: number.id, wabaId: input.wabaId });
+    if (existing.some((t) => t.name === MISSED_TEMPLATE)) return;
+    await createTemplate({ token, phoneNumberId: number.id, wabaId: input.wabaId }, {
+      name: MISSED_TEMPLATE, language: "he", category: "UTILITY", body: DEFAULT_TEMPLATE_TEXT, example: [companyName || "העסק"],
+    });
+  });
+
   // The receptionist's row for this number: created disabled; an existing one keeps its settings.
   await step("business_row", async () => {
     const b = await getBusiness(number.id);
     if (b) return;
     await saveBusiness({
       phone_number_id: number.id,
-      company_name: conn.verified_name,
-      profession: "",
+      company_name: companyName,
+      profession: professionFromIndustry(input.industry ?? ""),
       rules: "",
       extra_questions: "",
       enabled: false,
       assistant_name: "",
       bubble_user_id: input.bubbleUserId,
+      missed_call: {
+        ...sanitizeSettings({}),
+        template_name: MISSED_TEMPLATE,
+        say: defaultGreeting(companyName),
+        owner_phone: input.ownerPhone ?? "",
+      },
     });
   });
 

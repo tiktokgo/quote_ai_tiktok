@@ -37,6 +37,9 @@ const ERRORS: Record<string, string> = {
   phone_number_not_found: "המספר שנבחר לא נמצא בחשבון",
   no_phone_numbers: "בחשבון הוואטסאפ שנבחר אין מספר",
   not_connected: "המספר כבר לא מחובר",
+  not_entitled: "הפיצ'ר לא פעיל בחשבון שלכם",
+  twilio_number_taken: "מספר ה-Twilio כבר משויך לעסק אחר",
+  bad_twilio_number: "מספר Twilio לא תקין",
 };
 
 const STEP_NAMES: Record<string, string> = {
@@ -65,7 +68,8 @@ function loadSdk(appId: string, version: string): Promise<FBSdk> {
   });
 }
 
-export default function WaConnectPanel({ demoKey, ready }: { demoKey: string; ready: boolean }) {
+export default function WaConnectPanel({ demoKey = "", token = "", ready, onChange }: { demoKey?: string; token?: string; ready: boolean; onChange?: () => void }) {
+  const portal = !!token;
   const [cfg, setCfg] = useState<{ appId: string; configId: string; version: string } | null>(null);
   const [cfgError, setCfgError] = useState("");
   const [coexistence, setCoexistence] = useState(true);
@@ -79,13 +83,13 @@ export default function WaConnectPanel({ demoKey, ready }: { demoKey: string; re
   const api = useCallback(async (body: Record<string, unknown>) => {
     const res = await fetch("/api/wa-cloud/signup", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-demo-key": demoKey },
+      headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : { "x-demo-key": demoKey }) },
       body: JSON.stringify(body),
     });
     const d = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok) throw new Error(String(d.error ?? res.status));
     return d;
-  }, [demoKey]);
+  }, [demoKey, token]);
 
   const refresh = useCallback(async () => {
     try {
@@ -172,6 +176,7 @@ export default function WaConnectPanel({ demoKey, ready }: { demoKey: string; re
               (failed.length ? ` · לא הצליח: ${failed.map(([k, v]) => `${STEP_NAMES[k] ?? k}: ${v}`).join(" · ")}` : ""),
           });
           await refresh();
+          onChange?.();
         } catch (e) {
           setNote({ ok: false, text: errText(e instanceof Error ? e.message : String(e)) });
         } finally {
@@ -179,6 +184,21 @@ export default function WaConnectPanel({ demoKey, ready }: { demoKey: string; re
         }
       }, 800);
     }, { config_id: cfg.configId, response_type: "code", override_default_response_type: true, extras });
+  }
+
+  async function assignTwilio(c: Conn) {
+    const num = prompt(`מספר ה-Twilio של ${c.verified_name || c.display_phone} (ריק = להסיר):`, "+972");
+    if (num === null) return;
+    setBusy(true);
+    setNote(null);
+    try {
+      const d = await api({ action: "assign_twilio", phone_number_id: c.phone_number_id, twilio_number: num.trim() === "+972" ? "" : num });
+      setNote({ ok: true, text: d.twilio_number ? `הוקצה מספר Twilio: +${String(d.twilio_number)}` : "מספר ה-Twilio הוסר" });
+    } catch (e) {
+      setNote({ ok: false, text: errText(e instanceof Error ? e.message : String(e)) });
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function disconnect(c: Conn) {
@@ -194,6 +214,7 @@ export default function WaConnectPanel({ demoKey, ready }: { demoKey: string; re
           : `נותק, והגישה נמחקה${d.unsubscribed !== "ok" ? ` (הפסקת ההודעות ב-Meta לא הצליחה: ${String(d.unsubscribed)})` : ""}`,
       });
       await refresh();
+      onChange?.();
     } catch (e) {
       setNote({ ok: false, text: errText(e instanceof Error ? e.message : String(e)) });
     } finally {
@@ -218,10 +239,12 @@ export default function WaConnectPanel({ demoKey, ready }: { demoKey: string; re
         <input type="checkbox" checked={coexistence} onChange={(e) => setCoexistence(e.target.checked)} />
         <span>המספר כבר פועל באפליקציית WhatsApp Business (להמשיך להשתמש בה גם בטלפון)</span>
       </label>
+      {!portal && (
       <label className={s.field}>
         <span className={s.label}>משתמש תיקתוק (Bubble user id) · רק בדף הבדיקה</span>
         <input className={`${s.input} ${s.ltr}`} value={bubbleUser} onChange={(e) => setBubbleUser(e.target.value)} placeholder="1655061764180x…" />
       </label>
+      )}
       <div className={s.actions}>
         <button className={s.btn} disabled={busy || !cfg} onClick={connect} style={{ background: "#1877F2" }}>
           {busy ? "מחבר…" : "חיבור עם פייסבוק"}
@@ -237,11 +260,16 @@ export default function WaConnectPanel({ demoKey, ready }: { demoKey: string; re
                 <strong>{c.verified_name || "—"}</strong> <span className={s.ltr}>{c.display_phone}</span>
                 <div className={s.hint}>
                   {c.coexistence ? "גם באפליקציה" : "Cloud API בלבד"}
-                  {c.bubble_user_id ? ` · משתמש ${c.bubble_user_id}` : " · לא משויך למשתמש"}
+                  {portal ? "" : c.bubble_user_id ? ` · משתמש ${c.bubble_user_id}` : " · לא משויך למשתמש"}
                   {c.connected_at ? ` · ${new Date(c.connected_at).toLocaleString("he-IL")}` : ""}
                 </div>
               </div>
-              <button className={`${s.btn} ${s.btnSecondary}`} disabled={busy} onClick={() => disconnect(c)}>ניתוק</button>
+              <div style={{ display: "flex", gap: 6 }}>
+                {!portal && (
+                  <button className={`${s.btn} ${s.btnSecondary}`} disabled={busy} onClick={() => assignTwilio(c)}>מספר Twilio</button>
+                )}
+                <button className={`${s.btn} ${s.btnSecondary}`} disabled={busy} onClick={() => disconnect(c)}>ניתוק</button>
+              </div>
             </div>
           ))}
         </div>

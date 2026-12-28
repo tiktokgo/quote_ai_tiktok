@@ -64,6 +64,8 @@ const ERRORS: Record<string, string> = {
   bad_audio_size: "ההקלטה ארוכה מדי (עד 30 שניות)",
   bad_audio_type: "סוג קובץ לא נתמך",
   tts_limit: "הגעתם למכסה של 20 השמעות קול להיום. אפשר שוב מחר",
+  no_owner_phone: "קודם למלא את הנייד של בעל העסק ולשמור",
+  not_entitled: "הפיצ'ר לא פעיל בחשבון שלכם",
 };
 
 const MAX_SECONDS = 30;
@@ -93,7 +95,8 @@ async function toWav(blob: Blob): Promise<Blob> {
 
 const toDataUrl = (b: Blob) => new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = () => rej(r.error); r.readAsDataURL(b); });
 
-export default function WaMissedCallPanel({ call, to, ready }: { call: Call; to: string; ready: boolean }) {
+export default function WaMissedCallPanel({ call, to, ready, mode = "demo" }: { call: Call; to: string; ready: boolean; mode?: "demo" | "portal" }) {
+  const portal = mode === "portal";
   const [form, setForm] = useState<Settings | null>(null);
   const [excludeText, setExcludeText] = useState("");
   const [calls, setCalls] = useState<CallRow[]>([]);
@@ -151,7 +154,8 @@ export default function WaMissedCallPanel({ call, to, ready }: { call: Call; to:
   const toggleDay = (d: number) => set("days", form.days.includes(d) ? form.days.filter((x) => x !== d) : [...form.days, d].sort());
   const tpl = templates.find((t) => t.name === form.template_name);
   const tplChip = !form.template_name ? null : !tpl ? s.chipPending : tpl.status === "APPROVED" ? s.chipApproved : tpl.status === "REJECTED" ? s.chipRejected : s.chipPending;
-  const fwd = form.twilio_number ? `+${form.twilio_number}` : "<מספר Twilio>";
+  // Local format: on Pelephone "**61*+972…#" registers but callers hear "wrong number"; "**61*04…#" works.
+  const fwd = form.twilio_number ? (form.twilio_number.startsWith("972") ? "0" + form.twilio_number.slice(3) : `+${form.twilio_number}`) : portal ? "<המספר שנקצה לכם>" : "<מספר Twilio>";
   const save = () => call({ action: "save_missed_call", settings: { ...form, exclude: excludeText } });
   const playing = form.audio_url && (form.voice === "upload" || form.audio_text === form.say);
   const voiceLabel = form.voice === "upload" ? "ההקלטה שלך" : voices.find((x) => x.key === form.voice)?.label ?? form.voice;
@@ -190,7 +194,8 @@ export default function WaMissedCallPanel({ call, to, ready }: { call: Call; to:
       <p className={s.hint}>
         הנייד של בעל העסק מפנה שיחות שלא נענו למספר של תיקתוק. הלקוח שומע משפט קצר, והשיחה מתנתקת. אחר כך הוא מקבל וואטסאפ
         מהמספר של העסק. כשהוא עונה, המזכירה ממשיכה משם.
-        {!twilioReady && " Twilio עוד לא מחובר (חסר TWILIO_AUTH_TOKEN), אבל אפשר כבר לבדוק את צד הוואטסאפ בכפתור הבדיקה."}
+        {!portal && !twilioReady && " Twilio עוד לא מחובר (חסר TWILIO_AUTH_TOKEN), אבל אפשר כבר לבדוק את צד הוואטסאפ בכפתור הבדיקה."}
+        {portal && !form.twilio_number && " מספר ההפניה שלכם עוד לא הוקצה. בינתיים אפשר להגדיר הכל ולבדוק את הוואטסאפ בכפתור הבדיקה."}
       </p>
 
       <label className={s.field} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -202,6 +207,11 @@ export default function WaMissedCallPanel({ call, to, ready }: { call: Call; to:
         <span className={s.label}>נוסח ההודעה. {"{{1}}"} יוחלף בשם העסק</span>
         <textarea dir="auto" className={s.textarea} value={form.template_text} onChange={(e) => set("template_text", e.target.value)} />
       </label>
+      {portal ? (
+        <div className={s.row} style={{ marginTop: 8 }}>
+          <span className={`${s.chip} ${tplChip}`}>{!form.template_name ? "אין נוסח מאושר" : !tpl ? "בבדיקה ב-Meta" : tpl.status === "APPROVED" ? "הנוסח אושר ב-Meta" : tpl.status === "REJECTED" ? "Meta דחתה את הנוסח" : "בבדיקה ב-Meta"}</span>
+        </div>
+      ) : (
       <div className={s.row} style={{ marginTop: 12 }}>
         <label className={s.field}>
           <span className={s.label}>שם התבנית ב-Meta</span>
@@ -211,16 +221,20 @@ export default function WaMissedCallPanel({ call, to, ready }: { call: Call; to:
           {form.template_name && <span className={`${s.chip} ${tplChip}`}>{tpl ? tpl.status : "עוד לא נשלחה ל-Meta"}</span>}
         </div>
       </div>
+      )}
       <div className={s.actions}>
-        <button className={`${s.btn} ${s.btnSecondary}`} disabled={busy || !form.template_name}
+        <button className={`${s.btn} ${s.btnSecondary}`} disabled={busy || (!portal && !form.template_name)}
           onClick={() => act(async () => {
-            const r = await call({ action: "create_missed_template", name: form.template_name, text: form.template_text });
-            await save();
+            // portal: every new wording gets a new name (Meta does not let an approved template change).
+            const name = portal ? `missed_call_${Date.now().toString(36)}` : form.template_name;
+            const r = await call({ action: "create_missed_template", name, text: form.template_text });
+            if (portal) set("template_name", name);
+            await call({ action: "save_missed_call", settings: { ...form, template_name: name, exclude: excludeText } });
             const t = await call({ action: "list_templates" });
             setTemplates((t.templates as Template[]) ?? []);
-            return `נשלחה לאישור Meta (${String(r.status)}). שם חדש לכל שינוי בנוסח.`;
+            return portal ? "הנוסח נשלח לאישור Meta. בדרך כלל זה לוקח כמה דקות" : `נשלחה לאישור Meta (${String(r.status)}). שם חדש לכל שינוי בנוסח.`;
           })}>
-          שליחת הנוסח לאישור Meta
+          {portal ? "שליחת נוסח חדש לאישור" : "שליחת הנוסח לאישור Meta"}
         </button>
       </div>
 
@@ -309,12 +323,19 @@ export default function WaMissedCallPanel({ call, to, ready }: { call: Call; to:
       <div className={s.row} style={{ marginTop: 12 }}>
         <label className={s.field}>
           <span className={s.label}>הנייד של בעל העסק</span>
-          <input className={`${s.input} ${s.ltr}`} value={form.owner_phone} onChange={(e) => set("owner_phone", e.target.value.trim())} placeholder="0501234567" />
+          <input className={`${s.input} ${s.ltr}`} value={form.owner_phone.startsWith("972") ? "0" + form.owner_phone.slice(3) : form.owner_phone} onChange={(e) => set("owner_phone", e.target.value.trim())} placeholder="0501234567" />
         </label>
+        {portal ? (
+          <div className={s.field}>
+            <span className={s.label}>המספר שאליו מפנים (מתיקתוק)</span>
+            <div className={`${s.input} ${s.ltr}`} style={{ background: "#f5f5f5" }}>{form.twilio_number ? fwd : "עוד לא הוקצה"}</div>
+          </div>
+        ) : (
         <label className={s.field}>
           <span className={s.label}>מספר Twilio שאליו מפנים</span>
           <input className={`${s.input} ${s.ltr}`} value={form.twilio_number} onChange={(e) => set("twilio_number", e.target.value.trim())} placeholder="+972..." />
         </label>
+        )}
       </div>
       <div className={s.actions}>
         <button className={s.btn} disabled={busy}
@@ -330,12 +351,12 @@ export default function WaMissedCallPanel({ call, to, ready }: { call: Call; to:
           })}>
           שמירה
         </button>
-        <button className={`${s.btn} ${s.btnSecondary}`} disabled={busy || !to}
+        <button className={`${s.btn} ${s.btnSecondary}`} disabled={busy || (portal ? !form.owner_phone : !to)}
           onClick={() => act(async () => {
             const d = await call({ action: "simulate_missed_call", to });
-            return `בדיקה בלי Twilio, כאילו ${to} התקשר: ${outcomeText(String(d.outcome))}`;
+            return portal ? `בדיקה לנייד שלך: ${outcomeText(String(d.outcome))}` : `בדיקה בלי Twilio, כאילו ${to} התקשר: ${outcomeText(String(d.outcome))}`;
           })}>
-          בדיקה: כאילו המספר שלי התקשר
+          {portal ? "שלחו לי וואטסאפ לבדיקה" : "בדיקה: כאילו המספר שלי התקשר"}
         </button>
       </div>
       {note && <div className={`${s.toast} ${note.ok ? s.toastOk : s.toastErr}`} style={{ marginTop: 12 }}>{note.ok ? "✓" : "⚠"} {note.text}</div>}

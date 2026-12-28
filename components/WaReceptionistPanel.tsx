@@ -25,7 +25,8 @@ const STATUS: Record<Conversation["status"], { text: string; cls: string }> = {
 
 type Call = (body: Record<string, unknown>) => Promise<Record<string, unknown>>;
 
-export default function WaReceptionistPanel({ call, to, ready }: { call: Call; to: string; ready: boolean }) {
+export default function WaReceptionistPanel({ call, to, ready, mode = "demo" }: { call: Call; to: string; ready: boolean; mode?: "demo" | "portal" }) {
+  const portal = mode === "portal";
   const [professions, setProfessions] = useState<Profession[]>([]);
   const [form, setForm] = useState<Business>({ company_name: "", profession: "painter", rules: "", extra_questions: "", enabled: false, bubble_user_id: null, assistant_name: "" });
   const [loaded, setLoaded] = useState(false);
@@ -77,10 +78,17 @@ export default function WaReceptionistPanel({ call, to, ready }: { call: Call; t
         <h2 className={s.cardTitle}>מזכירה AI <span className={s.en}>Receptionist</span></h2>
         <span className={`${s.chip} ${form.enabled ? s.chipApproved : s.chipPending}`}>{form.enabled ? "פעילה" : "כבויה"}</span>
       </div>
+      {portal ? (
+        <p className={s.hint}>
+          כשהמזכירה פעילה, היא עונה ללקוחות שכותבים לוואטסאפ של העסק: שואלת את השאלות של המקצוע, ומכינה בתיקתוק טיוטת הצעת
+          מחיר לפי המחירים שלכם. כשאתם עונים בעצמכם מהוואטסאפ, היא שותקת בשיחה הזאת שעתיים.
+        </p>
+      ) : (
       <p className={s.hint}>
         כשהמזכירה פעילה, כל הודעה של לקוח למספר הבדיקה נענית אוטומטית: הבוט שואל לפי המקצוע ומכין טיוטה בלי מחירים.
         כשבעל העסק שולח הודעה בעצמו (בכרטיס &quot;שליחת הודעה&quot;), הבוט שותק בשיחה הזו שעתיים.
       </p>
+      )}
 
       <div className={s.row}>
         <label className={s.field}>
@@ -106,10 +114,12 @@ export default function WaReceptionistPanel({ call, to, ready }: { call: Call; t
         <span className={s.label}>שאלות נוספות (אחת בכל שורה)</span>
         <textarea dir="auto" className={s.textarea} value={form.extra_questions} onChange={(e) => set("extra_questions", e.target.value)} />
       </label>
+      {!portal && (
       <label className={s.field} style={{ marginTop: 12 }}>
         <span className={s.label}>משתמש בתיקתוק (unique id ב-Bubble): לשם נשמרות ההצעות, ומשם נלקחים המחירים</span>
         <input className={`${s.input} ${s.ltr}`} value={form.bubble_user_id ?? ""} onChange={(e) => set("bubble_user_id", e.target.value.trim() || null)} placeholder="1700000000000x000000000000000000" />
       </label>
+      )}
       <label className={s.field} style={{ marginTop: 12, flexDirection: "row", alignItems: "center", gap: 8 }}>
         <input type="checkbox" checked={form.enabled} onChange={(e) => set("enabled", e.target.checked)} />
         <span className={s.label} style={{ margin: 0 }}>המזכירה עונה ללקוחות</span>
@@ -119,13 +129,16 @@ export default function WaReceptionistPanel({ call, to, ready }: { call: Call; t
           onClick={() => act(async () => { await call({ action: "save_business", ...form }); return "ההגדרות נשמרו"; })}>
           שמירת הגדרות
         </button>
+        {!portal && (
         <button className={`${s.btn} ${s.btnSecondary}`} disabled={busy || !ready}
           onClick={() => act(async () => { if (!confirm("למחוק את השיחה עם המספר הזה ולהתחיל מחדש?")) return "בוטל"; await call({ action: "reset_conversation", to }); return "השיחה אופסה"; })}>
           שיחה חדשה (איפוס)
         </button>
+        )}
       </div>
       {note && <div className={`${s.toast} ${note.ok ? s.toastOk : s.toastErr}`} style={{ marginTop: 12 }}>{note.ok ? "✓" : "⚠"} {note.text}</div>}
 
+      {!portal && (<>
       <div className={s.divider} />
       <div className={s.cardHead}>
         <h3 className={s.cardTitle} style={{ fontSize: 16 }}>מה הבוט אסף בשיחה</h3>
@@ -163,6 +176,7 @@ export default function WaReceptionistPanel({ call, to, ready }: { call: Call; t
           )}
         </>
       )}
+      </>)}
     </section>
   );
 }
