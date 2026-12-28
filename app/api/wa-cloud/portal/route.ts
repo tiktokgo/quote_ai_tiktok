@@ -4,12 +4,15 @@ import { normalizePhone } from "@/lib/wa-cloud/graph";
 import { callerFromRequest, recentConversations } from "@/lib/wa-cloud/portal";
 import { getBusiness } from "@/lib/wa-cloud/receptionist/db";
 import { recentMessages } from "@/lib/wa-cloud/store";
+import { overviewOf } from "@/lib/wa-cloud/overview";
+import { recentCalls } from "@/lib/wa-cloud/missed-call/handle";
 
 /**
  * Back end of the in-app portal (/receptionist, in a Bubble iframe). Authorization: Bearer <Bubble JWT>.
  * Everything is scoped to the caller's own connected number (wa_cloud_connections.bubble_user_id).
  * POST { action: "state" } → who, entitled, the connection (no token), the business row.
- *      { action: "conversations" } | { action: "messages", customer }
+ *      { action: "overview" } → this week's numbers and what waits for the owner (lib/wa-cloud/overview.ts)
+ *      { action: "conversations" } | { action: "messages", customer } | { action: "calls" } (missed calls)
  *      { action: <one of SHARED> … } → the same handlers as the demo page (lib/wa-cloud/actions.ts), mode "portal".
  * Connecting / disconnecting the number goes through /api/wa-cloud/signup with the same token.
  */
@@ -51,6 +54,12 @@ export async function POST(req: Request) {
     const cfg = await configFor(conn.phone_number_id);
     if (!cfg) return json({ error: "not_connected" }, 400);
 
+    if (b.action === "overview") {
+      return json({ ok: true, ...(await overviewOf(conn.phone_number_id)) });
+    }
+    if (b.action === "calls") {
+      return json({ ok: true, calls: await recentCalls(conn.phone_number_id, 30) });
+    }
     if (b.action === "conversations") {
       return json({ ok: true, conversations: await recentConversations(conn.phone_number_id) });
     }

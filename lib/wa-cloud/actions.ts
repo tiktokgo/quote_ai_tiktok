@@ -235,8 +235,9 @@ export async function runAction(b: Record<string, unknown>, ctx: ActionContext):
         const to = ctx.mode === "portal" ? settingsOf(business).owner_phone || null : normalizePhone(str("to"));
         if (!to) return json({ error: ctx.mode === "portal" ? "no_owner_phone" : "bad_phone" }, 400);
         const sid = `SIM${Date.now()}${Math.random().toString(16).slice(2, 8)}`;
-        // portal: the owner's own number would be skipped as "owner"; the test pretends a customer called.
-        const testBiz = ctx.mode === "portal" ? { ...business, missed_call: { ...settingsOf(business), owner_phone: "", cooldown_days: 0 } } : business;
+        // portal: the owner's own number would be skipped as "owner"; the test pretends a customer called, at any hour,
+        // and also before the owner turned the message on (so they can see it first).
+        const testBiz = ctx.mode === "portal" ? { ...business, missed_call: { ...settingsOf(business), owner_phone: "", cooldown_days: 0, enabled: true, when: "always" as const } } : business;
         const outcome = await handleMissedCall({ callSid: sid, from: `+${to}`, to: settingsOf(business).twilio_number, forwardedFrom: "" }, testBiz);
         return json({ ok: true, outcome });
       }
