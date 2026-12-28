@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import d from "../WaCloudDemo.module.css";
 import s from "./Portal.module.css";
 import { MAX_SECONDS, toDataUrl, toWav } from "../audio";
-import { Switch, chip, errText, local, type Call } from "./shared";
+import { Icon, Switch, chip, errText, local, type Call } from "./shared";
 
 /**
  * Settings → "לא עניתם?": the WhatsApp the caller gets, what they hear, when to send, and turning the forwarding on
@@ -156,7 +156,7 @@ export default function MissedCallSettings({ call, companyName, onSaved }: { cal
     <section className={d.card}>
       <div className={s.sectionHead}>
         <div>
-          <h2 className={s.sectionTitle}>לא עניתם? וואטסאפ אוטומטי</h2>
+          <h2 className={s.sectionTitle}><span className={`${s.tile} ${s.toneBlue}`}><Icon name="missed" /></span>לא עניתם? וואטסאפ אוטומטי</h2>
           <p className={s.sectionSub}>שליחת הודעת וואטסאפ אוטומטית מהמספר שלך ללקוח, ברגע שהשיחה לא נענתה. כשהלקוח עונה, המזכירה ממשיכה משם.</p>
         </div>
         <div className={s.switchRow}>

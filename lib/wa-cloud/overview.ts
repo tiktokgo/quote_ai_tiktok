@@ -32,8 +32,11 @@ export interface WaitingItem {
   quote_url?: string;
 }
 export interface Overview {
-  stats: { conversations: number; missed_caught: number; drafts: number; waiting: number };
+  /** conversations_prev: the same count for the week before, for the "↑ 4" next to it. */
+  stats: { conversations: number; conversations_prev: number; missed_caught: number; drafts: number; waiting: number };
   waiting: WaitingItem[];
+  /** The newest conversation and its last few messages, for the home page's chat preview. */
+  latest: { customer: string; at: string; messages: { direction: "in" | "out"; kind?: string | null; body: string; at: string }[] } | null;
 }
 
 const t = (iso?: string | null) => (iso ? Date.parse(iso) : 0);
@@ -73,10 +76,27 @@ export function buildOverview(convs: OvConversation[], msgs: OvMessage[], calls:
   }
   waiting.sort((a, b) => t(b.at) - t(a.at));
 
-  const weekCustomers = new Set(msgs.filter((m) => m.direction === "in" && now - t(m.at) <= WEEK).map((m) => m.customer));
+  const customersIn = (from: number, to: number) =>
+    new Set(msgs.filter((m) => m.direction === "in" && now - t(m.at) > from && now - t(m.at) <= to).map((m) => m.customer)).size;
+
+  let latest: Overview["latest"] = null;
+  for (const [customer, list] of byCustomer) {
+    const last = list.at(-1)!;
+    if (!list.some((m) => m.direction === "in")) continue;
+    if (!latest || t(last.at) > t(latest.at)) {
+      latest = {
+        customer,
+        at: last.at,
+        messages: list.filter((m) => m.body).slice(-4).map((m) => ({ direction: m.direction as "in" | "out", kind: m.kind, body: (m.body ?? "").slice(0, 300), at: m.at })),
+      };
+    }
+  }
+
   return {
+    latest,
     stats: {
-      conversations: weekCustomers.size,
+      conversations: customersIn(-1, WEEK),
+      conversations_prev: customersIn(WEEK, 2 * WEEK),
       missed_caught: real.filter((c) => c.outcome.startsWith("sent:") && now - t(c.at) <= WEEK).length,
       drafts: convs.filter((c) => c.draft?.quote_id && now - t(c.updated_at) <= WEEK).length,
       waiting: waiting.length,

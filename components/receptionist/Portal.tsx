@@ -8,7 +8,7 @@ import Overview from "./Overview";
 import Conversations from "./Conversations";
 import ReceptionistSettings from "./ReceptionistSettings";
 import MissedCallSettings from "./MissedCallSettings";
-import { chip } from "./shared";
+import { Icon, greeting } from "./shared";
 
 /**
  * "מזכירת AI" inside Tiktok (Bubble iframe → /receptionist?token=<JWT>).
@@ -68,21 +68,35 @@ export default function Portal({ token }: { token: string }) {
   const missedOn = !!state.business?.missed_call?.enabled;
   const name = state.business?.company_name || state.caller.companyName;
 
+  const steps = [
+    { done: true, text: "וואטסאפ מחובר", go: null },
+    { done: botOn, text: "המזכירה פועלת", go: "receptionist" as Section },
+    { done: missedOn, text: "לא עניתם? פועל", go: "missed" as Section },
+  ];
+  const goSettings = (sec: Section) => { setTab("settings"); setSection(sec); setOpen(null); };
+
   return (
     <div className={s.page} dir="rtl">
       <div className={s.wrap}>
-        <div className={s.head}>
-          <div>
-            <h1 className={s.title}>מזכירת AI</h1>
-            <p className={s.sub}>{name}{conn ? <> · <span className={d.ltr}>{conn.display_phone}</span></> : ""}</p>
+        <header className={s.hero}>
+          <div className={s.heroMain}>
+            <div className={s.heroIcon}><Icon name="bot" size={26} /></div>
+            <div style={{ minWidth: 0 }}>
+              <h1 className={s.heroTitle}>{greeting()}, {name}</h1>
+              <p className={s.heroSub}>
+                {!conn ? "מזכירת AI שעונה ללקוחות בוואטסאפ של העסק, ומכינה לך טיוטות הצעה"
+                  : botOn ? <>המזכירה עונה ללקוחות בוואטסאפ <span className={d.ltr}>{conn.display_phone}</span></>
+                  : <>המזכירה כבויה כרגע · <span className={d.ltr}>{conn.display_phone}</span></>}
+              </p>
+            </div>
           </div>
           {conn && (
-            <div className={s.chips}>
-              <span className={chip(botOn ? "ok" : "wait")}>{botOn ? "המזכירה פועלת" : "המזכירה כבויה"}</span>
-              <span className={chip(missedOn ? "ok" : "wait")}>{missedOn ? "לא עניתם? פועל" : "לא עניתם? כבוי"}</span>
+            <div className={s.heroChips}>
+              <span className={`${s.heroChip} ${botOn ? s.heroChipOn : ""}`}><i />{botOn ? "המזכירה פועלת" : "המזכירה כבויה"}</span>
+              <span className={`${s.heroChip} ${missedOn ? s.heroChipOn : ""}`}><i />{missedOn ? "לא עניתם? פועל" : "לא עניתם? כבוי"}</span>
             </div>
           )}
-        </div>
+        </header>
 
         {!state.caller.entitled && (
           <div className={s.notice}>
@@ -92,27 +106,60 @@ export default function Portal({ token }: { token: string }) {
 
         {!conn ? (
           <>
+            <section className={s.setup}>
+              <Ring done={0} total={3} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div className={s.setupTitle}>שלושה צעדים וסיימת</div>
+                <div className={s.setupSteps}>
+                  <span className={s.stepNow}><Icon name="chat" size={15} /> מחברים את הוואטסאפ</span>
+                  <span className={s.stepTodo}>מפעילים את המזכירה</span>
+                  <span className={s.stepTodo}>מפעילים את &quot;לא עניתם?&quot;</span>
+                </div>
+              </div>
+            </section>
             <div className={s.notice}>
-              <b>שלב ראשון: מחברים את הוואטסאפ של העסק.</b> לוחצים &quot;חיבור עם פייסבוק&quot;, נכנסים עם הפייסבוק שלכם ובוחרים את
-              מספר הוואטסאפ של העסק. אם אתם משתמשים באפליקציית WhatsApp Business, היא ממשיכה לעבוד בטלפון כרגיל.
+              <b>לוחצים &quot;חיבור עם פייסבוק&quot;,</b> נכנסים עם הפייסבוק שלכם ובוחרים את מספר הוואטסאפ של העסק. אם אתם משתמשים
+              באפליקציית WhatsApp Business, היא ממשיכה לעבוד בטלפון כרגיל.
             </div>
             <WaConnectPanel token={token} ready onChange={() => load(true)} />
           </>
         ) : (
           <>
             <nav className={s.tabs}>
-              {([["overview", "סקירה"], ["conversations", "שיחות"], ["settings", "הגדרות"]] as [Tab, string][]).map(([k, l]) => (
-                <button key={k} className={`${s.tab} ${tab === k ? s.tabOn : ""}`} onClick={() => { setTab(k); if (k !== "conversations") setOpen(null); }}>{l}</button>
+              {([["overview", "סקירה", "home"], ["conversations", "שיחות", "chat"], ["settings", "הגדרות", "settings"]] as [Tab, string, string][]).map(([k, l, ic]) => (
+                <button key={k} className={`${s.tab} ${tab === k ? s.tabOn : ""}`} onClick={() => { setTab(k); if (k !== "conversations") setOpen(null); }}>
+                  <Icon name={ic} size={18} />{l}
+                </button>
               ))}
             </nav>
 
-            {tab === "overview" && <Overview call={call} onOpen={(c) => { setOpen(c); setTab("conversations"); }} />}
+            {tab === "overview" && (
+              <>
+                {steps.some((x) => !x.done) && (
+                  <section className={s.setup}>
+                    <Ring done={steps.filter((x) => x.done).length} total={steps.length} />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div className={s.setupTitle}>{steps.filter((x) => !x.done).length === 1 ? "עוד צעד אחד וסיימת" : "עוד שני צעדים וסיימת"}</div>
+                      <div className={s.setupSteps}>
+                        {steps.map((x) => (
+                          <span key={x.text} className={x.done ? s.stepDone : s.stepNow}>{x.done && <Icon name="check" size={15} />}{x.text}</span>
+                        ))}
+                      </div>
+                    </div>
+                    {(() => { const next = steps.find((x) => !x.done && x.go); return next?.go ? (
+                      <button className={`${d.btn} ${s.btnSm}`} onClick={() => goSettings(next.go!)}>להפעיל עכשיו</button>
+                    ) : null; })()}
+                  </section>
+                )}
+                <Overview call={call} onOpen={(c) => { setOpen(c); setTab("conversations"); }} onAll={() => { setOpen(null); setTab("conversations"); }} />
+              </>
+            )}
             {tab === "conversations" && <Conversations call={call} open={open} setOpen={setOpen} />}
             {tab === "settings" && (
               <>
                 <div className={s.subnav}>
-                  {([["receptionist", "המזכירה"], ["missed", "לא עניתם?"], ["connect", "חיבור הוואטסאפ"]] as [Section, string][]).map(([k, l]) => (
-                    <button key={k} className={`${s.pill} ${section === k ? s.pillOn : ""}`} onClick={() => setSection(k)}>{l}</button>
+                  {([["receptionist", "המזכירה", "bot"], ["missed", "לא עניתם?", "missed"], ["connect", "חיבור הוואטסאפ", "link"]] as [Section, string, string][]).map(([k, l, ic]) => (
+                    <button key={k} className={`${s.pill} ${section === k ? s.pillOn : ""}`} onClick={() => setSection(k)}><Icon name={ic} size={16} />{l}</button>
                   ))}
                 </div>
                 {section === "receptionist" && <ReceptionistSettings call={call} onSaved={() => load()} />}
@@ -123,6 +170,21 @@ export default function Portal({ token }: { token: string }) {
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+/** The setup progress ring: "2/3". */
+function Ring({ done, total }: { done: number; total: number }) {
+  const c = 2 * Math.PI * 15;
+  return (
+    <div className={s.ring}>
+      <svg viewBox="0 0 36 36" width="54" height="54" aria-hidden="true">
+        <circle cx="18" cy="18" r="15" fill="none" stroke="#E2EAF8" strokeWidth="4" />
+        <circle cx="18" cy="18" r="15" fill="none" stroke="#0066FE" strokeWidth="4" strokeLinecap="round"
+          strokeDasharray={`${(c * done) / total} ${c}`} transform="rotate(-90 18 18)" />
+      </svg>
+      <span>{done}/{total}</span>
     </div>
   );
 }

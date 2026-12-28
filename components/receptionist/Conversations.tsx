@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import d from "../WaCloudDemo.module.css";
 import s from "./Portal.module.css";
-import { chip, local, waLink, when, type Call } from "./shared";
+import { Icon, chip, local, waLink, when, type Call } from "./shared";
 
 /** "שיחות": the WhatsApp conversations (newest first), one conversation with its quote on top, and the missed calls. */
 
@@ -83,7 +83,7 @@ export default function Conversations({ call, open, setOpen }: { call: Call; ope
         {c?.draft?.quote_url && (
           <div className={s.quoteBox}>
             <div>
-              <div className={s.waitTitle}>טיוטת הצעת מחיר בתיקתוק</div>
+              <div className={s.waitTitle} style={{ display: "flex", gap: 6, alignItems: "center" }}><Icon name="file" size={18} />טיוטת הצעת מחיר בתיקתוק</div>
               <div className={s.waitText}>{c.draft.title || "הצעה מהשיחה הזאת"}</div>
             </div>
             <a className={`${d.btn} ${s.btnSm}`} href={c.draft.quote_url} target="_blank" rel="noreferrer">לפתוח את ההצעה</a>
@@ -118,19 +118,22 @@ export default function Conversations({ call, open, setOpen }: { call: Call; ope
   return (
     <>
       <section className={d.card}>
-        <div className={d.cardHead}><h2 className={d.cardTitle}>שיחות בוואטסאפ</h2></div>
+        <div className={d.cardHead}><h2 className={d.cardTitle}><span className={`${s.tile} ${s.toneGreen}`}><Icon name="chat" /></span>שיחות בוואטסאפ</h2></div>
         {convs.length === 0 ? (
           <div className={s.empty}>עוד אין שיחות. כשלקוח יכתוב לוואטסאפ של העסק, השיחה תופיע כאן.</div>
         ) : (
           <div className={s.list}>
             {convs.map((c) => (
               <button key={c.customer} className={s.convRow} onClick={() => setOpen(c.customer)}>
+                <div className={s.convMain}>
+                <div className={`${s.avatar} ${c.status === "owner" ? s.avatarWarm : c.draft?.quote_url ? s.avatarGreen : ""}`}><Icon name={c.draft?.quote_url ? "file" : "user"} size={19} /></div>
                 <div style={{ minWidth: 0 }}>
                   <b className={d.ltr}>{local(c.customer)}</b>
                   <div className={s.waitText}>
                     {c.draft?.title || Object.values(c.facts ?? {}).slice(0, 2).join(", ") || "שיחה חדשה"}
                     {c.updated_at ? ` · ${when(c.updated_at)}` : ""}
                   </div>
+                </div>
                 </div>
                 <div style={{ display: "flex", gap: 6, alignItems: "center", flex: "none" }}>
                   {c.draft?.quote_url && <span className={`${chip("ok")}`}>יש הצעה</span>}
@@ -143,16 +146,19 @@ export default function Conversations({ call, open, setOpen }: { call: Call; ope
       </section>
 
       <section className={d.card}>
-        <div className={d.cardHead}><h2 className={d.cardTitle}>שיחות טלפון שלא נענו</h2></div>
+        <div className={d.cardHead}><h2 className={d.cardTitle}><span className={`${s.tile} ${s.toneBlue}`}><Icon name="missed" /></span>שיחות טלפון שלא נענו</h2></div>
         {calls.length === 0 ? (
           <div className={s.empty}>עוד אין. אחרי שתפעילו את ההפניה בנייד, כל שיחה שלא נענתה תופיע כאן.</div>
         ) : (
           <div className={s.list}>
             {calls.map((c) => (
               <div key={c.call_sid} className={s.convRow} style={{ cursor: "default" }}>
-                <div>
-                  <b className={d.ltr}>{c.caller ? local(c.caller) : "מספר חסוי"}</b>
-                  <div className={s.waitText}>{when(c.at)}</div>
+                <div className={s.convMain}>
+                  <div className={`${s.avatar} ${c.outcome.startsWith("sent:") ? s.avatarGreen : ""}`}><Icon name="missed" size={18} /></div>
+                  <div>
+                    <b className={d.ltr}>{c.caller ? local(c.caller) : "מספר חסוי"}</b>
+                    <div className={s.waitText}>{when(c.at)}</div>
+                  </div>
                 </div>
                 <span className={`${chip(c.outcome.startsWith("sent:") ? "ok" : c.outcome.startsWith("failed:") ? "bad" : "wait")}`}>{CALL_OUTCOME(c.outcome)}</span>
               </div>

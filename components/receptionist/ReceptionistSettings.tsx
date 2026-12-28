@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import d from "../WaCloudDemo.module.css";
 import s from "./Portal.module.css";
-import { Switch, errText, type Call } from "./shared";
+import { Icon, Switch, errText, type Call } from "./shared";
 
 /** Settings → "המזכירה": who the business is, its rules, and the on / off switch (which saves at once). */
 
@@ -46,7 +46,7 @@ export default function ReceptionistSettings({ call, onSaved }: { call: Call; on
     <section className={d.card}>
       <div className={s.sectionHead}>
         <div>
-          <h2 className={s.sectionTitle}>המזכירה</h2>
+          <h2 className={s.sectionTitle}><span className={`${s.tile} ${s.tonePurple}`}><Icon name="bot" /></span>המזכירה</h2>
           <p className={s.sectionSub}>
             עונה ללקוחות שכותבים לוואטסאפ של העסק, שואלת את מה שצריך לפי המקצוע, ומכינה בתיקתוק טיוטת הצעת מחיר לפי המחירים
             שלך. כשאתה עונה בעצמך, היא שותקת בשיחה הזאת שעתיים.
