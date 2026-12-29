@@ -31,6 +31,8 @@ export async function POST(req: NextRequest) {
     env?: string;
     /** With scope "receptionist": the user's AI receptionist subscription, "active" / "trial" / anything else = none. */
     ai_receptionist?: string;
+  /** The owner's ManyChat contact on Tiktok's WhatsApp: alerts from the receptionist go there. */
+  manychat_id?: string | number;
   };
 
   try {
@@ -99,6 +101,7 @@ export async function POST(req: NextRequest) {
         industry: body.industry ?? "",
         phone: body.phone ?? "",
         ai_receptionist: typeof body.ai_receptionist === "string" ? body.ai_receptionist.trim().toLowerCase() : "",
+        manychat_id: /^\d{1,20}$/.test(String(body.manychat_id ?? "").trim()) ? String(body.manychat_id).trim() : "",
       },
       jwtSecret,
       { expiresIn: Math.round(rHours * 3600) },

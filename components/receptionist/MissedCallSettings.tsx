@@ -177,7 +177,7 @@ export default function MissedCallSettings({ call, companyName, onSaved }: { cal
         </div>
         {editText && (
           <div className={s.block} style={{ marginTop: 10 }}>
-            <textarea dir="auto" className={d.textarea} value={form.template_text} onChange={(e) => set("template_text", e.target.value)} />
+            <textarea dir="rtl" className={d.textarea} value={form.template_text} onChange={(e) => set("template_text", e.target.value)} />
             <p className={s.blockHint}>{"{{1}}"} מוחלף בשם העסק. כל שינוי עובר אישור של Meta, בדרך כלל בתוך כמה דקות.</p>
             <div className={s.convActions} style={{ marginTop: 8 }}>
               <button className={`${d.btn} ${s.btnSm}`} disabled={busy} onClick={submitText}>שליחה לאישור</button>
@@ -189,7 +189,7 @@ export default function MissedCallSettings({ call, companyName, onSaved }: { cal
 
       <div className={s.block}>
         <div className={s.blockLabel} style={{ marginBottom: 8 }}>מה הלקוח שומע בשיחה, לפני שהיא מתנתקת</div>
-        <input dir="auto" className={d.input} value={form.say} onChange={(e) => set("say", e.target.value)} maxLength={200} placeholder="שלום, הגעתם לעסק. שלחנו לך עכשיו הודעה בוואטסאפ, נמשיך שם." />
+        <input dir="rtl" className={d.input} value={form.say} onChange={(e) => set("say", e.target.value)} maxLength={200} placeholder="שלום, הגעתם לעסק. שלחנו לך עכשיו הודעה בוואטסאפ, נמשיך שם." />
         <div className={s.hours} style={{ marginTop: 10 }}>
           <span>בקול:</span>
           <select className={s.inlineSelect} value={form.voice} onChange={(e) => set("voice", e.target.value)}>

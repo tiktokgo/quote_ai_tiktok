@@ -4,6 +4,7 @@ import { recentMessages, saveMessage } from "@/lib/wa-cloud/store";
 import { getBusiness, getConversation, isPaused, newConversation, saveConversation, OWNER_PAUSE_MS } from "./db";
 import { runTurn } from "./engine";
 import { saveToTiktok } from "./pricing";
+import { alertOwner, draftText, handoffText } from "@/lib/wa-cloud/owner-alert";
 
 /**
  * Runs after the webhook has answered Meta (next/server `after`), once per incoming customer message.
@@ -81,6 +82,11 @@ export async function handleIncoming(msg: Incoming, opts: { debounceMs?: number 
 
   const sentId = await sendText(cfg, msg.customer, turn.reply);
   await saveMessage({ phone_number_id: msg.phoneNumberId, customer: msg.customer, direction: "out", kind: "text", body: turn.reply, wa_message_id: sentId });
+  // The owner hears about it on Tiktok's WhatsApp (nothing is sent if the owner's contact or the flow is not set).
+  if (turn.handoff) {
+    const alert = await alertOwner(business, handoffText(msg.customer, lastIn?.body ?? ""));
+    console.log(`[wa-cloud/receptionist] owner alert (handoff): ${alert}`);
+  }
   // Stage B, after the customer has the answer: price the draft from the business's own items and save it in Tiktok.
   let quoteCost = 0;
   if (conversation.status === "draft_ready" && conversation.draft && !conversation.draft.quote_id && business.bubble_user_id) {
@@ -90,6 +96,10 @@ export async function handleIncoming(msg: Incoming, opts: { debounceMs?: number 
       quoteCost = saved.costUsd;
       await saveConversation(conversation);
       console.log(`[wa-cloud/receptionist] quote ${saved.draft.quote_id} saved for ${msg.customer}: ${saved.draft.price_note ?? ""}`);
+      if (saved.draft.quote_url) {
+        const alert = await alertOwner(business, draftText(msg.customer, saved.draft.title ?? "", saved.draft.quote_url));
+        console.log(`[wa-cloud/receptionist] owner alert (draft): ${alert}`);
+      }
     } catch (e) {
       console.error("[wa-cloud/receptionist] save to Tiktok failed:", e instanceof Error ? e.message : e);
     }

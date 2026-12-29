@@ -85,7 +85,7 @@ export default function ReceptionistSettings({ call, onSaved }: { call: Call; on
       <div className={s.block}>
         <label className={d.field}>
           <span className={d.label}>מה חשוב שהמזכירה תדע</span>
-          <textarea dir="auto" className={d.textarea} value={form.rules} onChange={(e) => set("rules", e.target.value)}
+          <textarea dir="rtl" className={d.textarea} value={form.rules} onChange={(e) => set("rules", e.target.value)}
             placeholder="עובדים רק בגוש דן והשרון. מינימום עבודה 1,500₪. לא עובדים בשבת. לא מבטיחים תאריך לפני שרואים את העבודה." />
         </label>
         <p className={s.blockHint}>אזורי עבודה, מינימום, ימים ושעות, ומה לא להבטיח ללקוח.</p>
@@ -94,7 +94,7 @@ export default function ReceptionistSettings({ call, onSaved }: { call: Call; on
       <div className={s.block}>
         <label className={d.field}>
           <span className={d.label}>שאלות שחשוב לך שהמזכירה תשאל</span>
-          <textarea dir="auto" className={d.textarea} value={form.extra_questions} onChange={(e) => set("extra_questions", e.target.value)}
+          <textarea dir="rtl" className={d.textarea} value={form.extra_questions} onChange={(e) => set("extra_questions", e.target.value)}
             placeholder={"יש חניה ליד הבית?\nבאיזו קומה, ויש מעלית?"} />
         </label>
         <p className={s.blockHint}>המזכירה כבר שואלת את השאלות הרגילות של המקצוע. כאן מוסיפים שאלות משלך, שאלה בכל שורה.</p>

@@ -5,6 +5,7 @@ import { callerFromRequest, recentConversations } from "@/lib/wa-cloud/portal";
 import { getBusiness } from "@/lib/wa-cloud/receptionist/db";
 import { recentMessages } from "@/lib/wa-cloud/store";
 import { overviewOf } from "@/lib/wa-cloud/overview";
+import { rememberOwnerContact } from "@/lib/wa-cloud/owner-alert";
 import { recentCalls } from "@/lib/wa-cloud/missed-call/handle";
 
 /**
@@ -43,11 +44,14 @@ export async function POST(req: Request) {
   try {
     const conn = (await connectionsOf(caller.userId))[0] ?? null;
     if (b.action === "state") {
+      const business = conn ? await getBusiness(conn.phone_number_id) : null;
+      // Where the receptionist's alerts to the owner go (lib/wa-cloud/owner-alert.ts). A failure must not block the portal.
+      if (conn && business && caller.manychatId) await rememberOwnerContact(conn.phone_number_id, caller.manychatId, business.owner_manychat_id).catch(() => {});
       return json({
         ok: true,
         caller: { companyName: caller.companyName, industry: caller.industry, phone: caller.phone, entitled: caller.entitled },
         connection: conn ? publicConnection(conn) : null,
-        business: conn ? await getBusiness(conn.phone_number_id) : null,
+        business,
       });
     }
     if (!conn) return json({ error: "not_connected" }, 400);

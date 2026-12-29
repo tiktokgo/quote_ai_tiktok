@@ -18,6 +18,8 @@ export interface PortalCaller {
   /** The owner's mobile from the token (digits, 972…), if any. */
   phone: string;
   entitled: boolean;
+  /** The owner's ManyChat contact on Tiktok's WhatsApp (digits), if Bubble sent it. */
+  manychatId: string;
 }
 
 const ENTITLED = new Set(["active", "trial"]);
@@ -44,6 +46,7 @@ export function callerFromToken(token: string): PortalCaller | { error: string }
     industry: typeof p.industry === "string" ? p.industry.trim() : "",
     phone: (typeof p.phone === "string" && p.phone && normalizePhone(p.phone)) || "",
     entitled: ENTITLED.has(status),
+    manychatId: typeof p.manychat_id === "string" && /^\d{1,20}$/.test(p.manychat_id) ? p.manychat_id : "",
   };
 }
 
