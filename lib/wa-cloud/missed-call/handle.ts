@@ -1,5 +1,6 @@
 import { normalizePhone, sendTemplate, sendText } from "@/lib/wa-cloud/graph";
 import { configFor } from "@/lib/wa-cloud/connections";
+import { entitlementOf } from "@/lib/wa-cloud/entitlement";
 import { recentMessages, rest, saveMessage } from "@/lib/wa-cloud/store";
 import type { Business } from "@/lib/wa-cloud/receptionist/db";
 import { decide, renderTemplate, sanitizeSettings, type MissedCallSettings } from "./settings";
@@ -139,6 +140,8 @@ async function send(call: MissedCall, business: Business, caller: string | null)
   // The env test number, or a business that connected its number (Embedded Signup).
   const cfg = await configFor(business.phone_number_id);
   if (!cfg) return "skip:no_token";
+  // The trial ended / the add-on was cancelled in Tiktok (Bubble unreadable → keep sending).
+  if (business.bubble_user_id && (await entitlementOf(business.bubble_user_id))?.entitled === false) return "skip:not_entitled";
   const s = settingsOf(business);
 
   const d = decide(s, caller, {

@@ -77,8 +77,10 @@ export default function Portal({ token }: { token: string }) {
   if (!state) return <div className={s.page}><div className={s.wrap}><p className={s.sub}>טוען…</p></div></div>;
 
   const conn = state.connection;
-  const botOn = !!state.business?.enabled;
-  const missedOn = !!state.business?.missed_call?.enabled;
+  // Switched on AND allowed: after the trial ends the server stays quiet, so the portal must not say "פועלת".
+  const allowed = state.caller.entitled;
+  const botOn = allowed && !!state.business?.enabled;
+  const missedOn = allowed && !!state.business?.missed_call?.enabled;
   const name = state.business?.company_name || state.caller.companyName;
 
   const steps = [
