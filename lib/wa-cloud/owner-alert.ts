@@ -45,8 +45,8 @@ export function handoffText(customer: string, lastWords: string): string {
   return oneLine(`🙋 לקוח ביקש לדבר איתך: ${local(customer)}.${said} לענות לו: https://wa.me/${customer}`);
 }
 
-export function draftText(customer: string, title: string, quoteUrl: string): string {
-  return oneLine(`📄 טיוטת הצעה מוכנה${title ? `: ${title}` : ""} (${local(customer)}). לבדוק ולשלוח: ${quoteUrl}`);
+export function draftText(customer: string, title: string, quoteUrl: string, priceNote = ""): string {
+  return oneLine(`📄 טיוטת הצעה מוכנה${title ? `: ${title}` : ""} (${local(customer)}).${priceNote ? ` ${priceNote}` : ""} לבדוק ולשלוח: ${quoteUrl}`);
 }
 
 export async function alertOwner(business: Business, text: string): Promise<string> {

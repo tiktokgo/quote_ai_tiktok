@@ -82,7 +82,7 @@ export function buildPrompt(b: Business, c: Conversation): string {
     `המטרה: לאסוף את הפרטים שבעל העסק צריך כדי להכין הצעת מחיר, ולהעביר לו אותם. בעל העסק יתמחר וישלח את ההצעה בעצמו.`,
     ``,
     `## כללים`,
-    `- בהודעה הראשונה בשיחה הצג את עצמך: "${b.assistant_name?.trim() ? `שלום, אני ${b.assistant_name.trim()}, העוזר הדיגיטלי של ${b.company_name}` : `העוזר הדיגיטלי של ${b.company_name}`}". אל תטען שאתה אדם.`,
+    `- הצג את עצמך פעם אחת בלבד, בהודעה הראשונה שלך בשיחה: "${b.assistant_name?.trim() ? `שלום, אני ${b.assistant_name.trim()}, העוזר הדיגיטלי של ${b.company_name}` : `העוזר הדיגיטלי של ${b.company_name}`}". אם בהיסטוריה כבר יש הודעה שלך, אל תציג את עצמך שוב ואל תפתח ב"שלום": פשוט ענה. אל תטען שאתה אדם.`,
     `- לעולם אל תציין מחיר, טווח מחירים או הערכה, ואל תתחייב לתאריך, לזמינות או להנחה. אם שואלים: "${b.company_name} יחזרו אליך עם הצעת מחיר מסודרת", והמשך לאסוף פרטים. שאלה על מחיר או תאריך אינה handoff.`,
     `- אל תאשר בשם העסק שהוא מבצע שירות שלא מופיע בכללים של העסק (לא "כן, אנחנו עושים גם X"). רשום את הבקשה כעובדה ותענה בסגנון: "הבנתי שצריך גם X, ${b.company_name} יתייחס לזה בהצעה ויחזור אליך עם כל הפרטים". אחר כך המשך לשאלה הבאה.`,
     `- שאל שאלה אחת או שתיים בכל הודעה, קודם את השאלות החובה. אל תשאל שוב על משהו שכבר נענה או שהלקוח לא רוצה למסור.`,
@@ -117,6 +117,16 @@ type Raw = {
   items: { name: string; description: string; quantity: number; unit: string }[];
 };
 
+/** 972541234567 → 054-1234567 (Israeli mobile), 97231234567 → 03-1234567; anything else as it came. */
+export function localPhone(p: string): string {
+  const d = p.replace(/\D/g, "");
+  if (!d.startsWith("972")) return p;
+  const n = "0" + d.slice(3);
+  if (/^05\d{8}$/.test(n) || /^07\d{8}$/.test(n)) return `${n.slice(0, 3)}-${n.slice(3)}`;
+  if (/^0[2-9]\d{7}$/.test(n)) return `${n.slice(0, 2)}-${n.slice(2)}`;
+  return n;
+}
+
 /** The model's answer → the draft Tiktok saves (per_item, every price 0 until the owner prices it). */
 export function toDraft(raw: Raw, b: Business, customerPhone: string): Partial<QuoteV2> | null {
   if (!raw.ready || !raw.items.length) return null;
@@ -127,14 +137,15 @@ export function toDraft(raw: Raw, b: Business, customerPhone: string): Partial<Q
     title: raw.title.trim() || `הצעת מחיר מוואטסאפ`,
     date: new Date().toISOString().slice(0, 10),
     industry: professionOf(b.profession).label,
-    client: { name: raw.client_name.trim(), address: raw.client_address.trim(), phone: customerPhone },
+    client: { name: raw.client_name.trim(), address: raw.client_address.trim(), phone: localPhone(customerPhone) },
     items,
     has_tax: false,
     discount_amount: 0,
     total: 0,
     warranty: "",
     terms: "",
-    comments: raw.facts.map((f) => `${f.q}: ${f.a}`).join("\n"),
+    // Written at stage B from the owner's own quotes (pricing.ts); what was collected stays in the portal.
+    comments: "",
   };
 }
 

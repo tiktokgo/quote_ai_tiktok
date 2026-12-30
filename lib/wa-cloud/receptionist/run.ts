@@ -19,7 +19,8 @@ import { entitlementOf } from "@/lib/wa-cloud/entitlement";
  *   through Embedded Signup (lib/wa-cloud/connections.ts).
  */
 
-const DEBOUNCE_MS = 4000;
+/** Long enough for a customer who sends "היי" and then the question, short enough to feel quick. */
+const DEBOUNCE_MS = 8000;
 const ANSWERABLE = new Set(["text", "image", "button", "interactive", "audio", "document"]);
 
 export interface Incoming {
@@ -100,7 +101,7 @@ export async function handleIncoming(msg: Incoming, opts: { debounceMs?: number 
       await saveConversation(conversation);
       console.log(`[wa-cloud/receptionist] quote ${saved.draft.quote_id} saved for ${msg.customer}: ${saved.draft.price_note ?? ""}`);
       if (saved.draft.quote_url) {
-        const alert = await alertOwner(business, draftText(msg.customer, saved.draft.title ?? "", saved.draft.quote_url));
+        const alert = await alertOwner(business, draftText(msg.customer, saved.draft.title ?? "", saved.draft.quote_url, saved.draft.price_note));
         console.log(`[wa-cloud/receptionist] owner alert (draft): ${alert}`);
       }
     } catch (e) {
