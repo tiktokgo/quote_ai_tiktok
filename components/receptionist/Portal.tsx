@@ -21,6 +21,7 @@ interface State {
   caller: { companyName: string; industry: string; phone: string; entitled: boolean };
   connection: { phone_number_id: string; display_phone: string; verified_name: string; coexistence: boolean } | null;
   business: { enabled: boolean; company_name?: string; missed_call?: { enabled?: boolean } } | null;
+  alerts?: boolean;
 }
 
 type Tab = "overview" | "conversations" | "settings";
@@ -150,6 +151,13 @@ export default function Portal({ token }: { token: string }) {
                       <button className={`${d.btn} ${s.btnSm}`} onClick={() => goSettings(next.go!)}>להפעיל עכשיו</button>
                     ) : null; })()}
                   </section>
+                )}
+                {botOn && state.alerts === false && (
+                  <div className={s.notice}>
+                    <b>התראות אליך לא פעילות.</b> כשלקוח מבקש לדבר איתך או כשמוכנה טיוטת הצעה, המזכירה שולחת לך הודעה בוואטסאפ של תיקתוק.
+                    לא מצאנו את הוואטסאפ שלך אצלנו, אז כרגע זה לא יקרה.{" "}
+                    <a href="https://wa.me/972522729038?text=%D7%A8%D7%95%D7%A6%D7%94%20%D7%9C%D7%A7%D7%91%D7%9C%20%D7%94%D7%AA%D7%A8%D7%90%D7%95%D7%AA%20%D7%9E%D7%94%D7%9E%D7%96%D7%9B%D7%99%D7%A8%D7%94" target="_blank" rel="noreferrer">לכתוב לנו ונחבר</a>
+                  </div>
                 )}
                 <Overview call={call} onOpen={(c) => { setOpen(c); setTab("conversations"); }} onAll={() => { setOpen(null); setTab("conversations"); }} />
               </>

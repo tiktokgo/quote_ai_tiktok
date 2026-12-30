@@ -2,7 +2,7 @@ import { runAction } from "@/lib/wa-cloud/actions";
 import { configFor, connectionsOf, publicConnection } from "@/lib/wa-cloud/connections";
 import { normalizePhone } from "@/lib/wa-cloud/graph";
 import { callerFromRequest, recentConversations } from "@/lib/wa-cloud/portal";
-import { getBusiness } from "@/lib/wa-cloud/receptionist/db";
+import { getBusiness, resumeConversation } from "@/lib/wa-cloud/receptionist/db";
 import { recentMessages } from "@/lib/wa-cloud/store";
 import { overviewOf } from "@/lib/wa-cloud/overview";
 import { rememberOwnerContact } from "@/lib/wa-cloud/owner-alert";
@@ -52,6 +52,8 @@ export async function POST(req: Request) {
         caller: { companyName: caller.companyName, industry: caller.industry, phone: caller.phone, entitled: caller.entitled },
         connection: conn ? publicConnection(conn) : null,
         business,
+        // Whether the receptionist can reach the owner on Tiktok's WhatsApp (handoff / draft alerts).
+        alerts: !!(caller.manychatId || business?.owner_manychat_id),
       });
     }
     if (!conn) return json({ error: "not_connected" }, 400);
@@ -71,6 +73,11 @@ export async function POST(req: Request) {
       const customer = normalizePhone(typeof b.customer === "string" ? b.customer : "");
       if (!customer) return json({ error: "bad_phone" }, 400);
       return json({ ok: true, messages: await recentMessages(conn.phone_number_id, customer, 60) });
+    }
+    if (b.action === "resume") {
+      const customer = normalizePhone(typeof b.customer === "string" ? b.customer : "");
+      if (!customer) return json({ error: "bad_phone" }, 400);
+      return json({ ok: await resumeConversation(conn.phone_number_id, customer) });
     }
     if (typeof b.action !== "string" || !SHARED.has(b.action)) return json({ error: "bad_action" }, 400);
     if (NEEDS_ENTITLEMENT.has(b.action) && !caller.entitled) return json({ error: "not_entitled" }, 403);

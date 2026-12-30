@@ -97,6 +97,16 @@ export async function pauseForOwner(phoneNumberId: string, customer: string): Pr
   await saveConversation(c);
 }
 
+/** Portal "להחזיר את המזכירה": end the owner's quiet time now; the bot answers the customer's next message. */
+export async function resumeConversation(phoneNumberId: string, customer: string): Promise<boolean> {
+  const c = await getConversation(phoneNumberId, customer);
+  if (!c) return false;
+  c.paused_until = null;
+  if (c.status === "owner") c.status = c.draft ? "draft_ready" : "collecting";
+  await saveConversation(c);
+  return true;
+}
+
 export function isPaused(c: Conversation, now = Date.now()): boolean {
   return !!c.paused_until && Date.parse(c.paused_until) > now;
 }

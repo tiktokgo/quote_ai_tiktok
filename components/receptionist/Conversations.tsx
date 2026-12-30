@@ -43,10 +43,13 @@ export default function Conversations({ call, open, setOpen }: { call: Call; ope
   const [convs, setConvs] = useState<Conv[] | null>(null);
   const [calls, setCalls] = useState<CallRow[]>([]);
   const [msgs, setMsgs] = useState<Msg[]>([]);
+  const [now, setNow] = useState(0);
+  const [resuming, setResuming] = useState(false);
 
   useEffect(() => {
     let live = true;
     const tick = () => {
+      setNow(Date.now());
       call({ action: "conversations" }).then((r) => live && setConvs((r.conversations as Conv[]) ?? [])).catch(() => live && setConvs((c) => c ?? []));
       call({ action: "calls" }).then((r) => live && setCalls(((r.calls as CallRow[]) ?? []).filter((c) => !c.call_sid.startsWith("SIM")))).catch(() => {});
     };
@@ -110,7 +113,23 @@ export default function Conversations({ call, open, setOpen }: { call: Call; ope
             ))}
           </div>
         </div>
-        <p className={d.hint} style={{ marginTop: 12 }}>כשאתה עונה ללקוח מהוואטסאפ, המזכירה שותקת בשיחה הזאת שעתיים.</p>
+        {c?.paused_until && now > 0 && Date.parse(c.paused_until) > now ? (
+          <div className={s.quoteBox} style={{ marginTop: 12, flexWrap: "wrap" }}>
+            <div style={{ flex: "1 1 220px", minWidth: 0 }}>
+              <div className={s.waitTitle}>המזכירה שותקת בשיחה הזאת עד {new Date(c.paused_until).toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" })}</div>
+              <div className={s.waitText} style={{ whiteSpace: "normal", maxWidth: "none" }}>סיימת עם הלקוח? אפשר להחזיר אותה עכשיו. היא תענה מההודעה הבאה שלו.</div>
+            </div>
+            <button className={`${d.btn} ${s.btnSm}`} disabled={resuming} onClick={async () => {
+              setResuming(true);
+              try {
+                await call({ action: "resume", customer: open });
+                setConvs((all) => (all ?? []).map((x) => x.customer === open ? { ...x, paused_until: null, status: x.status === "owner" ? (x.draft ? "draft_ready" : "collecting") : x.status } : x));
+              } finally { setResuming(false); }
+            }}>{resuming ? "מחזיר…" : "להחזיר את המזכירה"}</button>
+          </div>
+        ) : (
+          <p className={d.hint} style={{ marginTop: 12 }}>כשאתה עונה ללקוח מהוואטסאפ, המזכירה שותקת בשיחה הזאת שעתיים.</p>
+        )}
       </section>
     );
   }
