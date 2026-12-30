@@ -7,6 +7,7 @@ import { recentMessages } from "@/lib/wa-cloud/store";
 import { overviewOf } from "@/lib/wa-cloud/overview";
 import { rememberOwnerContact } from "@/lib/wa-cloud/owner-alert";
 import { recentCalls } from "@/lib/wa-cloud/missed-call/handle";
+import { entitlementOf } from "@/lib/wa-cloud/entitlement";
 
 /**
  * Back end of the in-app portal (/receptionist, in a Bubble iframe). Authorization: Bearer <Bubble JWT>.
@@ -42,6 +43,9 @@ export async function POST(req: Request) {
   }
 
   try {
+    // Live from the Bubble User (trial / active); the token's claim only when Bubble cannot be read.
+    const live = await entitlementOf(caller.userId, { fresh: b.action === "state" });
+    const entitled = live ? live.entitled : caller.entitled;
     const conn = (await connectionsOf(caller.userId))[0] ?? null;
     if (b.action === "state") {
       const business = conn ? await getBusiness(conn.phone_number_id) : null;
@@ -49,7 +53,8 @@ export async function POST(req: Request) {
       if (conn && business && caller.manychatId) await rememberOwnerContact(conn.phone_number_id, caller.manychatId, business.owner_manychat_id).catch(() => {});
       return json({
         ok: true,
-        caller: { companyName: caller.companyName, industry: caller.industry, phone: caller.phone, entitled: caller.entitled },
+        caller: { companyName: caller.companyName, industry: caller.industry, phone: caller.phone, entitled },
+        plan: live ? { plan: live.plan, until: live.until } : null,
         connection: conn ? publicConnection(conn) : null,
         business,
         // Whether the receptionist can reach the owner on Tiktok's WhatsApp (handoff / draft alerts).
@@ -80,7 +85,7 @@ export async function POST(req: Request) {
       return json({ ok: await resumeConversation(conn.phone_number_id, customer) });
     }
     if (typeof b.action !== "string" || !SHARED.has(b.action)) return json({ error: "bad_action" }, 400);
-    if (NEEDS_ENTITLEMENT.has(b.action) && !caller.entitled) return json({ error: "not_entitled" }, 403);
+    if (NEEDS_ENTITLEMENT.has(b.action) && !entitled) return json({ error: "not_entitled" }, 403);
     return runAction(b, { cfg, mode: "portal", userId: caller.userId });
   } catch (e) {
     console.error("[wa-cloud/portal]", e instanceof Error ? e.message : e);

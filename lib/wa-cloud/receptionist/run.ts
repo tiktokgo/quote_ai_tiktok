@@ -5,6 +5,7 @@ import { getBusiness, getConversation, isPaused, newConversation, saveConversati
 import { runTurn } from "./engine";
 import { saveToTiktok } from "./pricing";
 import { alertOwner, draftText, handoffText } from "@/lib/wa-cloud/owner-alert";
+import { entitlementOf } from "@/lib/wa-cloud/entitlement";
 
 /**
  * Runs after the webhook has answered Meta (next/server `after`), once per incoming customer message.
@@ -48,6 +49,8 @@ export async function handleIncoming(msg: Incoming, opts: { debounceMs?: number 
 
   const business = await getBusiness(msg.phoneNumberId);
   if (!business?.enabled) return "skip:disabled";
+  // The trial ended / the add-on was cancelled in Tiktok: stay quiet (Bubble unreadable → keep answering).
+  if (business.bubble_user_id && (await entitlementOf(business.bubble_user_id))?.entitled === false) return "skip:not_entitled";
 
   await wait(opts.debounceMs ?? DEBOUNCE_MS);
 

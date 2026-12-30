@@ -5,6 +5,7 @@ import { connectionsOf, getConnection, publicConnection } from "@/lib/wa-cloud/c
 import { connectBusiness, disconnectBusiness, SignupError } from "@/lib/wa-cloud/signup";
 import { normalizePhone } from "@/lib/wa-cloud/graph";
 import { getBusiness } from "@/lib/wa-cloud/receptionist/db";
+import { entitlementOf } from "@/lib/wa-cloud/entitlement";
 import { saveSettings, settingsOf } from "@/lib/wa-cloud/missed-call/handle";
 
 /**
@@ -62,7 +63,7 @@ export async function POST(req: Request) {
   try {
     switch (b.action) {
       case "connect": {
-        if (caller.kind === "user" && !caller.entitled) return json({ error: "not_entitled" }, 403);
+        if (caller.kind === "user" && !((await entitlementOf(caller.userId, { fresh: true }))?.entitled ?? caller.entitled)) return json({ error: "not_entitled" }, 403);
         const r = await connectBusiness({
           code: str("code"),
           wabaId: str("waba_id"),

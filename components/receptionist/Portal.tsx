@@ -22,6 +22,18 @@ interface State {
   connection: { phone_number_id: string; display_phone: string; verified_name: string; coexistence: boolean } | null;
   business: { enabled: boolean; company_name?: string; missed_call?: { enabled?: boolean } } | null;
   alerts?: boolean;
+  /** Live from the Bubble User; null when Bubble could not be read. */
+  plan?: { plan: "active" | "trial" | "ended" | "none"; until: string | null } | null;
+}
+
+const JOIN_LINK = `https://wa.me/972522729038?text=${encodeURIComponent("רוצה להמשיך עם מזכירת AI")}`;
+
+function trialLine(until: string | null): string {
+  const t = until ? Date.parse(until) : NaN;
+  if (Number.isNaN(t)) return "ניסיון חינם פעיל.";
+  const date = new Date(t).toLocaleDateString("he-IL", { timeZone: "Asia/Jerusalem", day: "numeric", month: "numeric" });
+  const days = Math.max(0, Math.ceil((t - Date.now()) / 86400000));
+  return `ניסיון חינם: המזכירה פעילה עד ${date}${days > 1 ? ` (עוד ${days} ימים)` : days === 1 ? " (יום אחרון)" : ""}.`;
 }
 
 type Tab = "overview" | "conversations" | "settings";
@@ -99,7 +111,16 @@ export default function Portal({ token }: { token: string }) {
           )}
         </header>
 
-        {!state.caller.entitled && (
+        {state.plan?.plan === "trial" && <div className={s.notice}>{trialLine(state.plan.until)}</div>}
+
+        {state.plan?.plan === "ended" && (
+          <div className={s.notice}>
+            <b>הניסיון של 14 יום הסתיים,</b> והמזכירה כבר לא עונה ללקוחות. כדי להמשיך: 49 ₪ לחודש.{" "}
+            <a href={JOIN_LINK} target="_blank" rel="noreferrer">לכתוב לנו ונפעיל</a>
+          </div>
+        )}
+
+        {!state.caller.entitled && state.plan?.plan !== "ended" && (
           <div className={s.notice}>
             מזכירת AI עוד לא פעילה בחשבון שלכם. אפשר להסתכל, אבל כדי לחבר את הוואטסאפ ולהפעיל את המזכירה צריך להצטרף לחבילה.
           </div>
