@@ -159,7 +159,8 @@ export default function Portal({ token }: { token: string }) {
 
             {tab === "overview" && (
               <>
-                {steps.some((x) => !x.done) && (
+                {/* Setup is for an allowed business: after the trial ends "להפעיל עכשיו" would only fail. */}
+                {allowed && steps.some((x) => !x.done) && (
                   <section className={s.setup}>
                     <Ring done={steps.filter((x) => x.done).length} total={steps.length} />
                     <div style={{ flex: 1, minWidth: 0 }}>
