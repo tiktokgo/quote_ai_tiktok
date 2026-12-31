@@ -164,7 +164,7 @@ export async function runTurn(input: TurnInput, openai = new OpenAI()): Promise<
     messages,
     temperature: 0.3,
     response_format: { type: "json_schema", json_schema: { name: "receptionist_turn", strict: true, schema: SCHEMA as unknown as Record<string, unknown> } },
-  });
+  }, { timeout: 15_000, maxRetries: 1 }); // the whole run has 60 seconds (webhook maxDuration)
   const cost = costUsd(MODEL, res.usage) ?? 0;
   const raw = JSON.parse(res.choices[0]?.message?.content ?? "{}") as Raw;
   const facts: Record<string, string> = {};

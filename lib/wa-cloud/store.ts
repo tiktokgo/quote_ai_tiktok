@@ -5,7 +5,8 @@
  * breaks the webhook's answer to Meta.
  */
 
-const KEEP_DAYS = 30;
+/** Privacy policy 23.6. Covers the messages, what the bot collected in a conversation, and the missed-call log. */
+export const KEEP_DAYS = 30;
 const MAX_BODY = 4000;
 
 export function rest(path: string, init: RequestInit = {}): Promise<Response> {
@@ -72,7 +73,11 @@ export async function recentMessages(phoneNumberId: string, customer: string, li
 
 async function prune(): Promise<void> {
   const before = new Date(Date.now() - KEEP_DAYS * 24 * 3600 * 1000).toISOString();
-  try {
-    await rest(`wa_cloud_messages?at=lt.${encodeURIComponent(before)}`, { method: "DELETE" });
-  } catch { /* next write tries again */ }
+  // A conversation goes 30 days after its last activity (a quote that was saved stays in Tiktok).
+  for (const [table, column] of [["wa_cloud_messages", "at"], ["wa_cloud_conversations", "updated_at"], ["wa_cloud_missed_calls", "at"]]) {
+    try {
+      const res = await rest(`${table}?${column}=lt.${encodeURIComponent(before)}`, { method: "DELETE" });
+      if (!res.ok) console.error(`${table} prune HTTP ${res.status}`);
+    } catch { /* next write tries again */ }
+  }
 }

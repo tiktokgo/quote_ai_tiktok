@@ -175,7 +175,7 @@ export async function priceDraft(
     temperature: 0,
     messages: [{ role: "system", content: matchPrompt(draft, facts, items, wording, draft.industry || "בעל מקצוע") }],
     response_format: { type: "json_schema", json_schema: { name: "receptionist_pricing", strict: true, schema: SCHEMA as unknown as Record<string, unknown> } },
-  });
+  }, { timeout: 20_000, maxRetries: 0 }); // the whole run has 60 seconds; a failure is tried again on the next message
   const raw = JSON.parse(res.choices[0]?.message?.content ?? "{}") as {
     items?: { name: string; description: string; quantity: number; unit: string; catalog_id: string }[];
     comments?: string;

@@ -23,10 +23,11 @@ interface State {
   business: { enabled: boolean; company_name?: string; missed_call?: { enabled?: boolean } } | null;
   alerts?: boolean;
   /** Live from the Bubble User; null when Bubble could not be read. */
-  plan?: { plan: "active" | "trial" | "ended" | "none"; until: string | null } | null;
+  plan?: { plan: "active" | "trial" | "ended" | "cancelled" | "none"; until: string | null } | null;
 }
 
-const JOIN_LINK = `https://wa.me/972522729038?text=${encodeURIComponent("רוצה להמשיך עם מזכירת AI")}`;
+/** Grow payment page of the add-on (49 ₪ + VAT, standing order). Grow → Make → Bubble sets ai_receptionist_status = active. */
+const PAY_LINK = "https://pay.grow.link/NDg5OTc~6bce4f4e7f5c7ccd776e594e904a4861-NDU0Njg4MQ";
 
 function trialLine(until: string | null): string {
   const t = until ? Date.parse(until) : NaN;
@@ -113,16 +114,28 @@ export default function Portal({ token }: { token: string }) {
           )}
         </header>
 
-        {state.plan?.plan === "trial" && <div className={s.notice}>{trialLine(state.plan.until)}</div>}
-
-        {state.plan?.plan === "ended" && (
+        {state.plan?.plan === "trial" && (
           <div className={s.notice}>
-            <b>הניסיון של 14 יום הסתיים,</b> והמזכירה כבר לא עונה ללקוחות. כדי להמשיך: 49 ₪ לחודש.{" "}
-            <a href={JOIN_LINK} target="_blank" rel="noreferrer">לכתוב לנו ונפעיל</a>
+            {trialLine(state.plan.until)}{" "}
+            <a href={PAY_LINK} target="_blank" rel="noreferrer">להמשיך אחרי הניסיון</a>
           </div>
         )}
 
-        {!state.caller.entitled && state.plan?.plan !== "ended" && (
+        {state.plan?.plan === "ended" && (
+          <div className={s.notice}>
+            <b>הניסיון של 14 יום הסתיים,</b> והמזכירה כבר לא עונה ללקוחות. כדי להמשיך: 49 ₪ + מע&quot;מ לחודש.{" "}
+            <a href={PAY_LINK} target="_blank" rel="noreferrer">להפעלה מחדש</a>
+          </div>
+        )}
+
+        {state.plan?.plan === "cancelled" && (
+          <div className={s.notice}>
+            <b>המנוי למזכירה לא פעיל,</b> והיא לא עונה ללקוחות. כדי לחזור: 49 ₪ + מע&quot;מ לחודש.{" "}
+            <a href={PAY_LINK} target="_blank" rel="noreferrer">להפעלה מחדש</a>
+          </div>
+        )}
+
+        {!state.caller.entitled && state.plan?.plan !== "ended" && state.plan?.plan !== "cancelled" && (
           <div className={s.notice}>
             מזכירת AI עוד לא פעילה בחשבון שלכם. אפשר להסתכל, אבל כדי לחבר את הוואטסאפ ולהפעיל את המזכירה צריך להצטרף לחבילה.
           </div>

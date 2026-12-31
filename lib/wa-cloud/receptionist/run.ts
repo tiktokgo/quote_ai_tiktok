@@ -1,7 +1,7 @@
 import { sendText } from "@/lib/wa-cloud/graph";
 import { configFor } from "@/lib/wa-cloud/connections";
 import { recentMessages, saveMessage } from "@/lib/wa-cloud/store";
-import { getBusiness, getConversation, isPaused, newConversation, saveConversation, OWNER_PAUSE_MS } from "./db";
+import { claimDraft, draftTaken, getBusiness, getConversation, isPaused, newConversation, patchConversation, OWNER_PAUSE_MS } from "./db";
 import { runTurn } from "./engine";
 import { saveToTiktok } from "./pricing";
 import { alertOwner, draftText, handoffText } from "@/lib/wa-cloud/owner-alert";
@@ -72,17 +72,33 @@ export async function handleIncoming(msg: Incoming, opts: { debounceMs?: number 
   const turn = await runTurn({ business, conversation, history, customerPhone: msg.customer });
   if (!turn.reply) return "skip:empty_reply";
 
+  // The model took a few seconds. Look again: the owner may have answered from the phone meanwhile (then the bot
+  // stays quiet), another run may have answered this message, or saved the draft in Tiktok.
+  const now = await getConversation(msg.phoneNumberId, msg.customer);
+  if (now) {
+    if (isPaused(now)) return "skip:owner";
+    if (now.last_handled_id === msg.messageId) return "skip:duplicate";
+    if (draftTaken(now.draft)) conversation.draft = now.draft;
+  }
+  const taken = draftTaken(conversation.draft);
+
   // Claim the message before sending, so a retried webhook that slipped past the check does not answer twice.
   conversation.last_handled_id = msg.messageId;
   conversation.facts = turn.facts;
   // Once the quote is saved in Tiktok it belongs to the owner: later details go to facts, not to a second quote.
-  if (turn.draft && !conversation.draft?.quote_id) conversation.draft = turn.draft;
+  if (turn.draft && !taken) conversation.draft = turn.draft;
   if (turn.ready && conversation.status === "collecting") conversation.status = "draft_ready";
   if (turn.handoff) {
     conversation.status = "owner";
     conversation.paused_until = new Date(Date.now() + OWNER_PAUSE_MS).toISOString();
   }
-  await saveConversation(conversation);
+  await patchConversation(msg.phoneNumberId, msg.customer, {
+    status: conversation.status,
+    facts: conversation.facts,
+    last_handled_id: conversation.last_handled_id,
+    ...(taken ? {} : { draft: conversation.draft }),
+    ...(turn.handoff ? { paused_until: conversation.paused_until } : {}),
+  });
 
   const sentId = await sendText(cfg, msg.customer, turn.reply);
   await saveMessage({ phone_number_id: msg.phoneNumberId, customer: msg.customer, direction: "out", kind: "text", body: turn.reply, wa_message_id: sentId });
@@ -93,12 +109,16 @@ export async function handleIncoming(msg: Incoming, opts: { debounceMs?: number 
   }
   // Stage B, after the customer has the answer: price the draft from the business's own items and save it in Tiktok.
   let quoteCost = 0;
-  if (conversation.status === "draft_ready" && conversation.draft && !conversation.draft.quote_id && business.bubble_user_id) {
+  if (conversation.status === "draft_ready" && conversation.draft && !taken && business.bubble_user_id) {
+    const draft = conversation.draft;
+    let claimed = false;
     try {
-      const saved = await saveToTiktok(conversation.draft, conversation.facts, business.bubble_user_id);
-      conversation.draft = saved.draft;
+      claimed = await claimDraft(msg.phoneNumberId, msg.customer, draft);
+      if (!claimed) return "answered:draft_taken";
+      const saved = await saveToTiktok(draft, conversation.facts, business.bubble_user_id);
+      claimed = false; // from here on the quote exists: never give the draft back for another save
       quoteCost = saved.costUsd;
-      await saveConversation(conversation);
+      await patchConversation(msg.phoneNumberId, msg.customer, { draft: saved.draft });
       console.log(`[wa-cloud/receptionist] quote ${saved.draft.quote_id} saved for ${msg.customer}: ${saved.draft.price_note ?? ""}`);
       if (saved.draft.quote_url) {
         const alert = await alertOwner(business, draftText(msg.customer, saved.draft.title ?? "", saved.draft.quote_url, saved.draft.price_note));
@@ -106,6 +126,8 @@ export async function handleIncoming(msg: Incoming, opts: { debounceMs?: number 
       }
     } catch (e) {
       console.error("[wa-cloud/receptionist] save to Tiktok failed:", e instanceof Error ? e.message : e);
+      // Not saved: let the customer's next message try again.
+      if (claimed) await patchConversation(msg.phoneNumberId, msg.customer, { draft }).catch(() => {});
     }
   }
   console.log(`[wa-cloud/receptionist] answered ${msg.messageId} ready=${turn.ready} handoff=${turn.handoff} cost=${(turn.costUsd + quoteCost).toFixed(4)}`);

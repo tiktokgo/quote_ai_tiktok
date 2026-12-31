@@ -1,6 +1,6 @@
 import { randomInt } from "crypto";
 import { createTemplate, exchangeCode, GraphError, listTemplates, registerNumber, subscribeApp, syncSmbData, unsubscribeApp, wabaNumbers } from "@/lib/wa-cloud/graph";
-import { getBusiness, saveBusiness } from "@/lib/wa-cloud/receptionist/db";
+import { deleteCustomerData, getBusiness, saveBusiness, type Business } from "@/lib/wa-cloud/receptionist/db";
 import { DEFAULT_TEMPLATE_TEXT, sanitizeSettings } from "@/lib/wa-cloud/missed-call/settings";
 import { defaultGreeting, professionFromIndustry } from "@/lib/wa-cloud/portal";
 import { getConnection, open, removeConnections, saveConnection, seal, updateConnection, type Connection } from "./connections";
@@ -18,6 +18,8 @@ import { getConnection, open, removeConnections, saveConnection, seal, updateCon
  * What Tiktok already knows (from the Bubble token) fills it in: the name, the profession from the industry,
  * the missed-call greeting with the name, the owner's mobile. The missed-call template (MISSED_TEMPLATE) is
  * submitted to Meta on the business's own account right away, so it is approved by the time the owner looks.
+ * A number that belonged to another Tiktok user starts from zero: new row, and nothing of the previous user's
+ * customers stays behind (they must not see each other's conversations or get each other's quotes).
  */
 
 export const MISSED_TEMPLATE = "missed_call_1";
@@ -89,6 +91,37 @@ export async function connectBusiness(input: SignupInput): Promise<SignupResult>
     contacts_sync_id: before?.waba_id === input.wabaId ? before.contacts_sync_id : null,
     history_sync_id: before?.waba_id === input.wabaId ? before.history_sync_id : null,
   };
+  const companyName = input.companyName?.trim() || conn.verified_name;
+  const freshRow: Business = {
+    phone_number_id: number.id,
+    company_name: companyName,
+    profession: professionFromIndustry(input.industry ?? ""),
+    rules: "",
+    extra_questions: "",
+    enabled: false,
+    assistant_name: "",
+    bubble_user_id: input.bubbleUserId,
+    owner_manychat_id: null,
+    missed_call: {
+      ...sanitizeSettings({}),
+      template_name: MISSED_TEMPLATE,
+      say: defaultGreeting(companyName),
+      owner_phone: input.ownerPhone ?? "",
+    },
+  };
+  // Before the new connection is kept, and not a "step": if this fails the number must not go live under the previous user.
+  const row = await getBusiness(number.id);
+  if (row && input.bubbleUserId && row.bubble_user_id !== input.bubbleUserId) {
+    if (row.bubble_user_id) {
+      // Off, then delete, and only then the new owner: if the delete fails, connecting again repeats it.
+      await saveBusiness({ ...row, enabled: false });
+      await deleteCustomerData(number.id);
+      await saveBusiness(freshRow);
+      console.log(`[wa-cloud/signup] ${number.id}: moved to another Tiktok user, previous data deleted`);
+    } else {
+      await saveBusiness({ ...row, bubble_user_id: input.bubbleUserId });
+    }
+  }
   await saveConnection(conn);
 
   const steps: Record<string, string> = {};
@@ -120,8 +153,6 @@ export async function connectBusiness(input: SignupInput): Promise<SignupResult>
     }
   }
 
-  const companyName = input.companyName?.trim() || conn.verified_name;
-
   // The missed-call template on the business's own account (once; a reconnect finds it there).
   await step("missed_template", async () => {
     const existing = await listTemplates({ token, phoneNumberId: number.id, wabaId: input.wabaId });
@@ -133,24 +164,7 @@ export async function connectBusiness(input: SignupInput): Promise<SignupResult>
 
   // The receptionist's row for this number: created disabled; an existing one keeps its settings.
   await step("business_row", async () => {
-    const b = await getBusiness(number.id);
-    if (b) return;
-    await saveBusiness({
-      phone_number_id: number.id,
-      company_name: companyName,
-      profession: professionFromIndustry(input.industry ?? ""),
-      rules: "",
-      extra_questions: "",
-      enabled: false,
-      assistant_name: "",
-      bubble_user_id: input.bubbleUserId,
-      missed_call: {
-        ...sanitizeSettings({}),
-        template_name: MISSED_TEMPLATE,
-        say: defaultGreeting(companyName),
-        owner_phone: input.ownerPhone ?? "",
-      },
-    });
+    if (!row) await saveBusiness(freshRow);
   });
 
   return { phoneNumberId: number.id, displayPhone: conn.display_phone, verifiedName: conn.verified_name, steps };

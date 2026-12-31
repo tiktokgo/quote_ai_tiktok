@@ -121,6 +121,11 @@ export async function recentCalls(phoneNumberId: string, limit = 15) {
   return (await res.json()) as { call_sid: string; caller: string | null; forwarded_from: string | null; outcome: string; at: string }[];
 }
 
+/** False = the trial ended / the add-on was cancelled in Tiktok (Bubble unreadable → true). */
+export async function mayRun(business: Business): Promise<boolean> {
+  return !business.bubble_user_id || (await entitlementOf(business.bubble_user_id))?.entitled !== false;
+}
+
 /** Decide and send. Returns a short outcome for the log ("sent:template", "skip:cooldown", …). */
 export async function handleMissedCall(call: MissedCall, business: Business, opts: { claimed?: boolean } = {}): Promise<string> {
   const caller = /^\+?\d{8,15}$/.test(call.from.trim()) ? normalizePhone(call.from) : null;
@@ -140,8 +145,7 @@ async function send(call: MissedCall, business: Business, caller: string | null)
   // The env test number, or a business that connected its number (Embedded Signup).
   const cfg = await configFor(business.phone_number_id);
   if (!cfg) return "skip:no_token";
-  // The trial ended / the add-on was cancelled in Tiktok (Bubble unreadable → keep sending).
-  if (business.bubble_user_id && (await entitlementOf(business.bubble_user_id))?.entitled === false) return "skip:not_entitled";
+  if (!(await mayRun(business))) return "skip:not_entitled";
   const s = settingsOf(business);
 
   const d = decide(s, caller, {

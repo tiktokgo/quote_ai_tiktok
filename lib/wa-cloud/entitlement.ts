@@ -15,8 +15,8 @@ import { toBubbleTest } from "@/lib/v2/quote";
 
 export interface Entitlement {
   entitled: boolean;
-  /** "active" | "trial" | "ended" | "none" */
-  plan: "active" | "trial" | "ended" | "none";
+  /** ended = the trial is over · cancelled = had it, any other status now · none = never started */
+  plan: "active" | "trial" | "ended" | "cancelled" | "none";
   /** ISO end of the trial, when there is one. */
   until: string | null;
 }
@@ -36,7 +36,7 @@ export function entitlementFrom(status: unknown, until: unknown, now = Date.now(
     const open = Number.isFinite(t) && t > now;
     return { entitled: open, plan: open ? "trial" : "ended", until: untilIso };
   }
-  return { entitled: false, plan: "none", until: untilIso };
+  return { entitled: false, plan: s && s !== "none" ? "cancelled" : "none", until: untilIso };
 }
 
 function userUrl(userId: string): string | null {

@@ -222,7 +222,7 @@ export default function WaMissedCallPanel({ call, to, ready, mode = "demo" }: { 
         </label>
         <label className={s.field}>
           <span className={s.label}>לא לשלוח שוב לאותו מספר (ימים, 0 = תמיד)</span>
-          <input type="number" min={0} max={365} className={s.input} value={form.cooldown_days} onChange={(e) => set("cooldown_days", Number(e.target.value))} />
+          <input type="number" min={0} max={30} className={s.input} value={form.cooldown_days} onChange={(e) => set("cooldown_days", Number(e.target.value))} />
         </label>
       </div>
       {form.when === "off_hours" && (

@@ -1,6 +1,6 @@
 import { after } from "next/server";
 import { normalizePhone } from "@/lib/wa-cloud/graph";
-import { claimCall, findBusinessForCall, handleMissedCall, settingsOf, type MissedCall } from "@/lib/wa-cloud/missed-call/handle";
+import { claimCall, findBusinessForCall, handleMissedCall, mayRun, settingsOf, type MissedCall } from "@/lib/wa-cloud/missed-call/handle";
 import { twimlHangup, twimlSayAndHangup, validTwilioSignature } from "@/lib/wa-cloud/missed-call/twilio";
 import { playableAudio } from "@/lib/wa-cloud/missed-call/settings";
 
@@ -63,5 +63,6 @@ export async function POST(req: Request) {
       .catch((e) => console.error("missed-call:", e instanceof Error ? e.message : e)),
   );
   const s = settingsOf(business);
-  return xml(s.enabled ? twimlSayAndHangup(s.say, playableAudio(s)) : twimlHangup());
+  // The greeting says a WhatsApp is on its way: after the trial ends nothing is sent, so hang up without it.
+  return xml(s.enabled && (await mayRun(business)) ? twimlSayAndHangup(s.say, playableAudio(s)) : twimlHangup());
 }

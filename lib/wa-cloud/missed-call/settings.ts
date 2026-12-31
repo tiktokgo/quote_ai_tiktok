@@ -117,7 +117,7 @@ export function sanitizeSettings(raw: unknown): MissedCallSettings {
     days,
     from,
     to,
-    cooldown_days: Number.isFinite(cooldown) ? Math.min(Math.max(Math.round(cooldown), 0), 365) : DEFAULT_SETTINGS.cooldown_days,
+    cooldown_days: Number.isFinite(cooldown) ? Math.min(Math.max(Math.round(cooldown), 0), 30 /* the call log is kept 30 days (store.ts) */) : DEFAULT_SETTINGS.cooldown_days,
     exclude: [...new Set(exclude)],
     mobile_only: r.mobile_only !== false,
     say: typeof r.say === "string" ? str("say", SAY_MAX) : DEFAULT_SETTINGS.say,
