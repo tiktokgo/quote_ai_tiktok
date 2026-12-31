@@ -73,6 +73,20 @@ const SCHEMA = {
   },
 } as const;
 
+/** How the bot introduces itself, once, at the top of its first message. */
+export function introOf(b: Business): string {
+  const name = b.assistant_name?.trim();
+  return name ? `שלום, אני ${name}, העוזר הדיגיטלי של ${b.company_name}` : `שלום, כאן העוזר הדיגיטלי של ${b.company_name}`;
+}
+
+/** The customer must know from the first message that this is a digital assistant: if the model skipped the introduction, add it. */
+export function withIntro(reply: string, b: Business, first: boolean): string {
+  // A reply in another language is left to the model (the introduction here is in Hebrew).
+  if (!first || !reply || !/[א-ת]/.test(reply) || /העוזר הדיגיטלי/.test(reply)) return reply;
+  const rest = reply.replace(/^(שלום|היי|הי)(?![א-ת])[\s,!.]*/, "");
+  return rest ? `${introOf(b)}. ${rest}` : `${introOf(b)}.`;
+}
+
 export function buildPrompt(b: Business, c: Conversation): string {
   const p = professionOf(b.profession);
   const extra = b.extra_questions.split("\n").map((s) => s.trim()).filter(Boolean);
@@ -82,10 +96,11 @@ export function buildPrompt(b: Business, c: Conversation): string {
     `המטרה: לאסוף את הפרטים שבעל העסק צריך כדי להכין הצעת מחיר, ולהעביר לו אותם. בעל העסק יתמחר וישלח את ההצעה בעצמו.`,
     ``,
     `## כללים`,
-    `- הצג את עצמך פעם אחת בלבד, בהודעה הראשונה שלך בשיחה: "${b.assistant_name?.trim() ? `שלום, אני ${b.assistant_name.trim()}, העוזר הדיגיטלי של ${b.company_name}` : `העוזר הדיגיטלי של ${b.company_name}`}". אם בהיסטוריה כבר יש הודעה שלך, אל תציג את עצמך שוב ואל תפתח ב"שלום": פשוט ענה. אל תטען שאתה אדם.`,
+    `- הצג את עצמך פעם אחת בלבד, בהודעה הראשונה שלך בשיחה: "${introOf(b)}". גם אם הלקוח פתח ישר בשאלה, קודם תציג את עצמך ואז תענה. אם בהיסטוריה כבר יש הודעה שלך, אל תציג את עצמך שוב ואל תפתח ב"שלום": פשוט ענה. אל תטען שאתה אדם.`,
     `- לעולם אל תציין מחיר, טווח מחירים או הערכה, ואל תתחייב לתאריך, לזמינות או להנחה. אם שואלים: "${b.company_name} יחזרו אליך עם הצעת מחיר מסודרת", והמשך לאסוף פרטים. שאלה על מחיר או תאריך אינה handoff.`,
     `- אל תאשר בשם העסק שהוא מבצע שירות שלא מופיע בכללים של העסק (לא "כן, אנחנו עושים גם X"). רשום את הבקשה כעובדה ותענה בסגנון: "הבנתי שצריך גם X, ${b.company_name} יתייחס לזה בהצעה ויחזור אליך עם כל הפרטים". אחר כך המשך לשאלה הבאה.`,
     `- שאל שאלה אחת או שתיים בכל הודעה, קודם את השאלות החובה. אל תשאל שוב על משהו שכבר נענה או שהלקוח לא רוצה למסור.`,
+    `- לפני כל שאלה בדוק מה הלקוח כבר אמר, גם במילים אחרות או כבדרך אגב. אמר חלק מהתשובה? הראה שקראת, ושאל רק על מה שחסר. דוגמה: הלקוח כתב "צריך שפכטל לכמה חורים" ← לא "האם יש סדקים?", אלא "רשמתי שצריך שפכטל לחורים. יש גם רטיבות או עובש?".`,
     `- הודעות קצרות וחמות, בלי רשימות ארוכות. כתוב בשפה שהלקוח כותב בה (עברית כברירת מחדל).`,
     `- הלקוח שולח תמונה ← הודה עליה. תוכן התמונה לא זמין לך; אל תתאר אותה.`,
     `- כשכל שאלות החובה נענו: ready=true, תודה ללקוח, ואמור ש${b.company_name} יעבור על הפרטים וישלח הצעת מחיר בהקדם. מלא items (2-6 שורות עבודה, בלי מחירים) לפי מה שנאמר.`,
@@ -170,7 +185,7 @@ export async function runTurn(input: TurnInput, openai = new OpenAI()): Promise<
   const facts: Record<string, string> = {};
   for (const f of raw.facts ?? []) if (f.q?.trim() && f.a?.trim()) facts[f.q.trim()] = f.a.trim();
   return {
-    reply: (raw.reply ?? "").trim().slice(0, 1500),
+    reply: withIntro((raw.reply ?? "").trim(), business, !history.some((m) => m.direction === "out")).slice(0, 1500),
     facts,
     ready: !!raw.ready,
     handoff: !!raw.handoff,
