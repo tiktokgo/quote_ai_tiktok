@@ -4,6 +4,7 @@ import { recentMessages, saveMessage } from "@/lib/wa-cloud/store";
 import { claimDraft, draftTaken, getBusiness, getConversation, isPaused, newConversation, patchConversation, OWNER_PAUSE_MS } from "./db";
 import { runTurn } from "./engine";
 import { saveToTiktok } from "./pricing";
+import { addTask, draftTask, handoffTask, pausedToday } from "./followup";
 import { alertOwner, draftText, handoffText } from "@/lib/wa-cloud/owner-alert";
 import { entitlementOf } from "@/lib/wa-cloud/entitlement";
 
@@ -88,6 +89,7 @@ export async function handleIncoming(msg: Incoming, opts: { debounceMs?: number 
   // Once the quote is saved in Tiktok it belongs to the owner: later details go to facts, not to a second quote.
   if (turn.draft && !taken) conversation.draft = turn.draft;
   if (turn.ready && conversation.status === "collecting") conversation.status = "draft_ready";
+  const ownerOnIt = pausedToday(now?.paused_until ?? conversation.paused_until, OWNER_PAUSE_MS);
   if (turn.handoff) {
     conversation.status = "owner";
     conversation.paused_until = new Date(Date.now() + OWNER_PAUSE_MS).toISOString();
@@ -106,6 +108,10 @@ export async function handleIncoming(msg: Incoming, opts: { debounceMs?: number 
   if (turn.handoff) {
     const alert = await alertOwner(business, handoffText(msg.customer, lastIn?.body ?? ""));
     console.log(`[wa-cloud/receptionist] owner alert (handoff): ${alert}`);
+    if (!ownerOnIt) {
+      const task = await addTask(business.bubble_user_id, handoffTask(msg.customer, conversation.draft?.client?.name, lastIn?.body ?? ""));
+      console.log(`[wa-cloud/receptionist] task (handoff): ${task}`);
+    }
   }
   // Stage B, after the customer has the answer: price the draft from the business's own items and save it in Tiktok.
   let quoteCost = 0;
@@ -124,6 +130,8 @@ export async function handleIncoming(msg: Incoming, opts: { debounceMs?: number 
         const alert = await alertOwner(business, draftText(msg.customer, saved.draft.title ?? "", saved.draft.quote_url, saved.draft.price_note));
         console.log(`[wa-cloud/receptionist] owner alert (draft): ${alert}`);
       }
+      const task = await addTask(business.bubble_user_id, draftTask(msg.customer, saved.draft.client?.name, saved.draft.title ?? "", saved.draft.quote_url ?? ""));
+      console.log(`[wa-cloud/receptionist] task (draft): ${task}`);
     } catch (e) {
       console.error("[wa-cloud/receptionist] save to Tiktok failed:", e instanceof Error ? e.message : e);
       // Not saved: let the customer's next message try again.
