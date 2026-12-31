@@ -1,7 +1,7 @@
-import { sendText } from "@/lib/wa-cloud/graph";
+import { sendText, showTyping } from "@/lib/wa-cloud/graph";
 import { configFor } from "@/lib/wa-cloud/connections";
-import { recentMessages, saveMessage } from "@/lib/wa-cloud/store";
-import { claimDraft, draftTaken, getBusiness, getConversation, isPaused, newConversation, patchConversation, OWNER_PAUSE_MS } from "./db";
+import { recentMessages, saveMessage, type CloudMessage } from "@/lib/wa-cloud/store";
+import { claimAnswer, claimDraft, draftTaken, getBusiness, getConversation, isPaused, newConversation, patchConversation, OWNER_PAUSE_MS } from "./db";
 import { runTurn } from "./engine";
 import { saveToTiktok } from "./pricing";
 import { addTask, draftTask, handoffTask, pausedToday } from "./followup";
@@ -12,7 +12,8 @@ import { entitlementOf } from "@/lib/wa-cloud/entitlement";
  * Runs after the webhook has answered Meta (next/server `after`), once per incoming customer message.
  *
  * - Debounce: customers often send 2-3 short messages in a row. Each run waits a few seconds and only
- *   the run of the LATEST message answers, with all of them in the history.
+ *   the run of the LATEST message answers, with all of them in the history. A message that arrives while the
+ *   model is thinking makes that answer stale: it is dropped, and the newer message's run answers both.
  * - Dedupe: Meta retries webhooks; a message id that was already answered is skipped.
  * - The owner first: if the owner replied in the last 2 hours, or the bot handed the conversation over,
  *   the bot stays quiet.
@@ -20,8 +21,8 @@ import { entitlementOf } from "@/lib/wa-cloud/entitlement";
  *   through Embedded Signup (lib/wa-cloud/connections.ts).
  */
 
-/** Long enough for a customer who sends "היי" and then the question, short enough to feel quick. */
-const DEBOUNCE_MS = 8000;
+/** Short, so the chat feels quick: a message that comes later than this is caught by the second look, before sending. */
+const DEBOUNCE_MS = 3000;
 const ANSWERABLE = new Set(["text", "image", "button", "interactive", "audio", "document"]);
 
 export interface Incoming {
@@ -30,6 +31,9 @@ export interface Incoming {
   messageId: string;
   kind: string;
 }
+
+/** The customer's latest message that gets an answer (a reaction or a sticker does not hold back the answer). */
+const latestIn = (all: CloudMessage[]) => [...all].reverse().find((m) => m.direction === "in" && ANSWERABLE.has(m.kind ?? ""));
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -56,11 +60,14 @@ export async function handleIncoming(msg: Incoming, opts: { debounceMs?: number 
 
   await wait(opts.debounceMs ?? DEBOUNCE_MS);
 
-  const all = await recentMessages(msg.phoneNumberId, msg.customer, 40);
-  const lastIn = [...all].reverse().find((m) => m.direction === "in");
+  const [all, stored] = await Promise.all([
+    recentMessages(msg.phoneNumberId, msg.customer, 40),
+    getConversation(msg.phoneNumberId, msg.customer),
+  ]);
+  const lastIn = latestIn(all);
   if (lastIn?.wa_message_id !== msg.messageId) return "skip:newer_message";
 
-  const conversation = (await getConversation(msg.phoneNumberId, msg.customer)) ?? newConversation(msg.phoneNumberId, msg.customer);
+  const conversation = stored ?? newConversation(msg.phoneNumberId, msg.customer);
   if (conversation.last_handled_id === msg.messageId) return "skip:duplicate";
   if (isPaused(conversation)) return "skip:owner";
   // The owner's 2 hours are over: the bot picks the conversation up again where it was.
@@ -70,12 +77,19 @@ export async function handleIncoming(msg: Incoming, opts: { debounceMs?: number 
     .filter((m) => m.direction === "in" || m.direction === "out")
     .map((m) => ({ direction: m.direction as "in" | "out", body: bodyOf(m) }));
 
+  const typing = showTyping(cfg, msg.messageId).catch((e) => console.error("[wa-cloud/receptionist] typing:", e instanceof Error ? e.message : e));
   const turn = await runTurn({ business, conversation, history, customerPhone: msg.customer });
+  await typing;
   if (!turn.reply) return "skip:empty_reply";
 
   // The model took a few seconds. Look again: the owner may have answered from the phone meanwhile (then the bot
-  // stays quiet), another run may have answered this message, or saved the draft in Tiktok.
-  const now = await getConversation(msg.phoneNumberId, msg.customer);
+  // stays quiet), the customer may have written more (then that message's run answers), or another run may have
+  // answered this message, or saved the draft in Tiktok.
+  const [now, latest] = await Promise.all([
+    getConversation(msg.phoneNumberId, msg.customer),
+    recentMessages(msg.phoneNumberId, msg.customer, 40),
+  ]);
+  if (latestIn(latest)?.wa_message_id !== msg.messageId) return "skip:newer_message";
   if (now) {
     if (isPaused(now)) return "skip:owner";
     if (now.last_handled_id === msg.messageId) return "skip:duplicate";
@@ -94,13 +108,13 @@ export async function handleIncoming(msg: Incoming, opts: { debounceMs?: number 
     conversation.status = "owner";
     conversation.paused_until = new Date(Date.now() + OWNER_PAUSE_MS).toISOString();
   }
-  await patchConversation(msg.phoneNumberId, msg.customer, {
+  const mine = await claimAnswer(msg.phoneNumberId, msg.customer, msg.messageId, {
     status: conversation.status,
     facts: conversation.facts,
-    last_handled_id: conversation.last_handled_id,
     ...(taken ? {} : { draft: conversation.draft }),
     ...(turn.handoff ? { paused_until: conversation.paused_until } : {}),
   });
+  if (!mine) return "skip:duplicate";
 
   const sentId = await sendText(cfg, msg.customer, turn.reply);
   await saveMessage({ phone_number_id: msg.phoneNumberId, customer: msg.customer, direction: "out", kind: "text", body: turn.reply, wa_message_id: sentId });

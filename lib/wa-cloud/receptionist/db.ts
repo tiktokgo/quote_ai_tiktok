@@ -89,6 +89,25 @@ export async function patchConversation(phoneNumberId: string, customer: string,
   if (!res.ok) throw new Error(`wa_cloud_conversations write HTTP ${res.status}`);
 }
 
+/**
+ * Take the right to answer one message and write what the bot decided. False = another run already answered it
+ * (Meta delivered the same message twice); checked by the database in one step, so it is never sent twice.
+ */
+export async function claimAnswer(phoneNumberId: string, customer: string, messageId: string, fields: Partial<Omit<Conversation, "phone_number_id" | "customer" | "last_handled_id">>): Promise<boolean> {
+  const made = await rest("wa_cloud_conversations?on_conflict=phone_number_id,customer", {
+    method: "POST",
+    headers: { Prefer: "resolution=ignore-duplicates,return=minimal" },
+    body: JSON.stringify({ phone_number_id: phoneNumberId, customer }),
+  });
+  if (!made.ok) throw new Error(`wa_cloud_conversations insert HTTP ${made.status}`);
+  const res = await rest(
+    `wa_cloud_conversations?phone_number_id=eq.${enc(phoneNumberId)}&customer=eq.${enc(customer)}&or=${enc(`(last_handled_id.is.null,last_handled_id.neq."${messageId}")`)}`,
+    { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ ...fields, last_handled_id: messageId, updated_at: new Date().toISOString() }) },
+  );
+  if (!res.ok) throw new Error(`wa_cloud_conversations answer claim HTTP ${res.status}`);
+  return ((await res.json()) as unknown[]).length > 0;
+}
+
 /** A run that was cut off leaves its claim behind; after this long another run may take the draft. */
 const CLAIM_MS = 5 * 60 * 1000;
 

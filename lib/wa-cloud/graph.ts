@@ -61,6 +61,14 @@ export async function sendText(cfg: CloudConfig, to: string, body: string): Prom
   return r.messages?.[0]?.id;
 }
 
+/** "typing…" in the customer's chat until the answer arrives (25 seconds at most). Meta also marks the message as read. */
+export async function showTyping(cfg: CloudConfig, messageId: string): Promise<void> {
+  await graph<{ success?: boolean }>(cfg.token, `${cfg.phoneNumberId}/messages`, {
+    method: "POST",
+    body: { messaging_product: "whatsapp", status: "read", message_id: messageId, typing_indicator: { type: "text" } },
+  });
+}
+
 /** An approved template (e.g. Meta's hello_world). Allowed outside the 24-hour window. `params` fill {{1}}, {{2}}… of the body. */
 export async function sendTemplate(cfg: CloudConfig, to: string, name: string, language: string, params: string[] = []): Promise<string | undefined> {
   const template: Record<string, unknown> = { name, language: { code: language } };
