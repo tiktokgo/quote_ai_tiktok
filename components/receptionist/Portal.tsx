@@ -30,7 +30,8 @@ interface State {
   plan?: { plan: "active" | "trial" | "ended" | "cancelled" | "none"; until: string | null } | null;
 }
 
-/** Grow payment page of the add-on (49 ₪ + VAT, standing order). Grow → Make → Bubble sets ai_receptionist_status = active. */
+/** Grow payment page of the add-on (49 ₪ + VAT, standing order). Grow → /api/grow/receptionist → Bubble sets
+ *  ai_receptionist_status = active for the user with the email that was typed on the payment page. */
 const PAY_LINK = "https://pay.grow.link/NDg5OTc~6bce4f4e7f5c7ccd776e594e904a4861-NDU0Njg4MQ";
 
 function trialLine(until: string | null): string {
@@ -133,21 +134,24 @@ export default function Portal({ token }: { token: string }) {
         {state.plan?.plan === "trial" && (
           <div className={s.notice}>
             {trialLine(state.plan.until)}{" "}
-            <a href={PAY_LINK} target="_blank" rel="noreferrer">להמשיך אחרי הניסיון</a>
+            <a href={PAY_LINK} target="_blank" rel="noreferrer">להמשיך אחרי הניסיון</a>{" "}
+            (בתשלום רושמים את המייל של החשבון בתיקתוק)
           </div>
         )}
 
         {state.plan?.plan === "ended" && (
           <div className={s.notice}>
             <b>הניסיון של 14 יום הסתיים,</b> והמזכירה כבר לא עונה ללקוחות. כדי להמשיך: 49 ₪ + מע&quot;מ לחודש.{" "}
-            <a href={PAY_LINK} target="_blank" rel="noreferrer">להפעלה מחדש</a>
+            <a href={PAY_LINK} target="_blank" rel="noreferrer">להפעלה מחדש</a>{" "}
+            (בתשלום רושמים את המייל של החשבון בתיקתוק)
           </div>
         )}
 
         {state.plan?.plan === "cancelled" && (
           <div className={s.notice}>
             <b>המנוי למזכירה לא פעיל,</b> והיא לא עונה ללקוחות. כדי לחזור: 49 ₪ + מע&quot;מ לחודש.{" "}
-            <a href={PAY_LINK} target="_blank" rel="noreferrer">להפעלה מחדש</a>
+            <a href={PAY_LINK} target="_blank" rel="noreferrer">להפעלה מחדש</a>{" "}
+            (בתשלום רושמים את המייל של החשבון בתיקתוק)
           </div>
         )}
 
