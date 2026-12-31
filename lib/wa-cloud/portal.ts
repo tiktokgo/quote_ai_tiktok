@@ -80,6 +80,21 @@ export function defaultGreeting(companyName: string): string {
   return line.slice(0, SAY_MAX);
 }
 
+/** Did it already work once: the receptionist answered a customer, or a missed call got its WhatsApp. Decides whether the setup steps are shown. */
+export async function setupStatus(phoneNumberId: string): Promise<{ answered: boolean; call: boolean }> {
+  const pn = encodeURIComponent(phoneNumberId);
+  const any = async (path: string) => {
+    const res = await rest(`${path}&limit=1`);
+    if (!res.ok) throw new Error(`setup status HTTP ${res.status}`);
+    return ((await res.json()) as unknown[]).length > 0;
+  };
+  const [answered, call] = await Promise.all([
+    any(`wa_cloud_conversations?phone_number_id=eq.${pn}&last_handled_id=not.is.null&select=customer`),
+    any(`wa_cloud_missed_calls?phone_number_id=eq.${pn}&outcome=like.sent*&select=id`),
+  ]);
+  return { answered, call };
+}
+
 export interface ConversationRow {
   customer: string;
   status: string;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import d from "../WaCloudDemo.module.css";
 import s from "./Portal.module.css";
 import WaConnectPanel from "../WaConnectPanel";
@@ -8,11 +8,14 @@ import Overview from "./Overview";
 import Conversations from "./Conversations";
 import ReceptionistSettings from "./ReceptionistSettings";
 import MissedCallSettings from "./MissedCallSettings";
+import Intro from "./Intro";
+import Setup, { readFlags, type SetupStatus } from "./Setup";
 import { Icon, greeting } from "./shared";
 
 /**
  * "מזכירת AI" inside Tiktok (Bubble iframe → /receptionist?token=<JWT>).
- * Before a number is connected: only the connection step. After: סקירה (what waits for the owner), שיחות, הגדרות
+ * Before a number is connected: the opening screen (Intro) with step 1 under it, then the setup steps (Setup) until the
+ * receptionist worked once or the owner closed them. After: סקירה (what waits for the owner), שיחות, הגדרות
  * (המזכירה · לא עניתם? · חיבור הוואטסאפ). All calls carry the Bubble token (Authorization: Bearer) and are scoped on
  * the server to this user's number (/api/wa-cloud/portal, /api/wa-cloud/signup).
  */
@@ -20,7 +23,8 @@ import { Icon, greeting } from "./shared";
 interface State {
   caller: { companyName: string; industry: string; phone: string; entitled: boolean };
   connection: { phone_number_id: string; display_phone: string; verified_name: string; coexistence: boolean } | null;
-  business: { enabled: boolean; company_name?: string; missed_call?: { enabled?: boolean } } | null;
+  business: (Record<string, unknown> & { enabled: boolean; company_name?: string; missed_call?: { enabled?: boolean; twilio_number?: string } }) | null;
+  setup?: SetupStatus | null;
   alerts?: boolean;
   /** Live from the Bubble User; null when Bubble could not be read. */
   plan?: { plan: "active" | "trial" | "ended" | "cancelled" | "none"; until: string | null } | null;
@@ -46,6 +50,10 @@ export default function Portal({ token }: { token: string }) {
   const [tab, setTab] = useState<Tab>("overview");
   const [section, setSection] = useState<Section>("receptionist");
   const [open, setOpen] = useState<string | null>(null);
+  /** The setup steps stay up until the owner closes them, also after the test message arrived. */
+  const [wizard, setWizard] = useState(false);
+  const [showIntro, setShowIntro] = useState(false);
+  const stepsRef = useRef<HTMLDivElement>(null);
 
   const call = useCallback(async (body: Record<string, unknown>) => {
     const res = await fetch("/api/wa-cloud/portal", {
@@ -58,11 +66,12 @@ export default function Portal({ token }: { token: string }) {
     return data;
   }, [token]);
 
-  const load = useCallback(async (afterConnect = false) => {
+  const load = useCallback(async () => {
     try {
       const st = (await call({ action: "state" })) as unknown as State;
       setState(st);
-      if (afterConnect && st.connection) { setTab("settings"); setSection("receptionist"); }
+      const pn = st.connection?.phone_number_id;
+      if (pn && st.caller.entitled && st.setup && !st.setup.answered && !st.setup.call && !readFlags(pn).closed) setWizard(true);
     } catch (e) {
       const m = e instanceof Error ? e.message : String(e);
       setError(m === "unauthorized" ? "פג תוקף הכניסה. סגרו את החלון ופתחו אותו שוב מתוך תיקתוק." : "משהו השתבש בטעינה. נסו לרענן.");
@@ -91,18 +100,25 @@ export default function Portal({ token }: { token: string }) {
   ];
   const goSettings = (sec: Section) => { setTab("settings"); setSection(sec); setOpen(null); };
 
+  // Connected and already set up: "איך זה עובד" shows the opening screen again.
+  if (showIntro) return <div className={s.page} dir="rtl"><Intro cta="חזרה" onStart={() => setShowIntro(false)} /></div>;
+
+  const inSetup = !conn || (wizard && allowed);
+  const start = () => stepsRef.current?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+
   return (
     <div className={s.page} dir="rtl">
-      <div className={s.wrap}>
-        <header className={s.hero}>
+      {!conn && <Intro cta="בואו נתחיל" arrow onStart={start} />}
+      <div className={s.wrap} ref={stepsRef}>
+        {!inSetup && <header className={s.hero}>
           <div className={s.heroMain}>
             <div className={s.heroIcon}><Icon name="bot" size={26} /></div>
             <div style={{ minWidth: 0 }}>
               <h1 className={s.heroTitle}>{greeting()}, {name}</h1>
               <p className={s.heroSub}>
-                {!conn ? "מזכירת AI שעונה ללקוחות בוואטסאפ של העסק, ומכינה לך טיוטות הצעה"
-                  : botOn ? <>המזכירה עונה ללקוחות בוואטסאפ <span className={d.ltr}>{conn.display_phone}</span></>
-                  : <>המזכירה כבויה כרגע · <span className={d.ltr}>{conn.display_phone}</span></>}
+                {botOn ? <>המזכירה עונה ללקוחות בוואטסאפ <span className={d.ltr}>{conn!.display_phone}</span></>
+                  : <>המזכירה כבויה כרגע · <span className={d.ltr}>{conn!.display_phone}</span></>}
+                {" · "}<button className={s.heroLink} onClick={() => setShowIntro(true)}>איך זה עובד</button>
               </p>
             </div>
           </div>
@@ -112,7 +128,7 @@ export default function Portal({ token }: { token: string }) {
               <span className={`${s.heroChip} ${missedOn ? s.heroChipOn : ""}`}><i />{missedOn ? "לא עניתם? פועל" : "לא עניתם? כבוי"}</span>
             </div>
           )}
-        </header>
+        </header>}
 
         {state.plan?.plan === "trial" && (
           <div className={s.notice}>
@@ -141,25 +157,10 @@ export default function Portal({ token }: { token: string }) {
           </div>
         )}
 
-        {!conn ? (
-          <>
-            <section className={s.setup}>
-              <Ring done={0} total={3} />
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div className={s.setupTitle}>שלושה צעדים וסיימת</div>
-                <div className={s.setupSteps}>
-                  <span className={s.stepNow}><Icon name="chat" size={15} /> מחברים את הוואטסאפ</span>
-                  <span className={s.stepTodo}>מפעילים את המזכירה</span>
-                  <span className={s.stepTodo}>מפעילים את &quot;לא עניתם?&quot;</span>
-                </div>
-              </div>
-            </section>
-            <div className={s.notice}>
-              <b>לוחצים &quot;חיבור עם פייסבוק&quot;,</b> נכנסים עם הפייסבוק שלכם ובוחרים את מספר הוואטסאפ של העסק. אם אתם משתמשים
-              באפליקציית WhatsApp Business, היא ממשיכה לעבוד בטלפון כרגיל.
-            </div>
-            <WaConnectPanel token={token} ready onChange={() => load(true)} />
-          </>
+        {inSetup ? (
+          // A new number is a new setup: the key drops what was marked for the previous one.
+          <Setup key={conn?.phone_number_id ?? "none"} token={token} call={call} name={name} connection={conn} business={state.business}
+            status={state.setup ?? { answered: false, call: false }} reload={load} onClose={() => { setWizard(false); setTab("overview"); load(); }} />
         ) : (
           <>
             <nav className={s.tabs}>

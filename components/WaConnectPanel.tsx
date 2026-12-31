@@ -68,7 +68,7 @@ function loadSdk(appId: string, version: string): Promise<FBSdk> {
   });
 }
 
-export default function WaConnectPanel({ demoKey = "", token = "", ready, onChange }: { demoKey?: string; token?: string; ready: boolean; onChange?: () => void }) {
+export default function WaConnectPanel({ demoKey = "", token = "", ready, compact, onChange }: { demoKey?: string; token?: string; ready: boolean; /** Inside a setup step: no card, title or explanation of its own. */ compact?: boolean; onChange?: () => void }) {
   const portal = !!token;
   const [cfg, setCfg] = useState<{ appId: string; configId: string; version: string } | null>(null);
   const [cfgError, setCfgError] = useState("");
@@ -224,18 +224,18 @@ export default function WaConnectPanel({ demoKey = "", token = "", ready, onChan
 
   if (!ready) return null;
   return (
-    <section className={s.card}>
-      <div className={s.cardHead}>
+    <section className={compact ? undefined : s.card} style={compact ? { marginTop: 14, boxShadow: "none" } : undefined}>
+      {!compact && <><div className={s.cardHead}>
         <h2 className={s.cardTitle}>חיבור הוואטסאפ של העסק <span className={s.en}>Embedded Signup</span></h2>
         <span className={`${s.chip} ${conns.length ? s.chipApproved : s.chipPending}`}>{conns.length ? `${conns.length} מחוברים` : "אין חיבורים"}</span>
       </div>
       <p className={s.hint}>
         בעל העסק לוחץ, נכנס עם הפייסבוק שלו, ובוחר את מספר הוואטסאפ של העסק. מאותו רגע המזכירה וה&quot;לא עניתם?&quot; עובדים
         מהמספר שלו. מי שכבר משתמש באפליקציית WhatsApp Business ממשיך להשתמש בה כרגיל בטלפון.
-      </p>
+      </p></>}
       {cfgError && <p className={s.hint} style={{ color: "#c62828" }}>{cfgError}</p>}
 
-      <label className={s.field} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <label className={s.field} style={{ display: compact ? "flex" : undefined, flexDirection: "row", alignItems: "center", gap: 8 }}>
         <input type="checkbox" checked={coexistence} onChange={(e) => setCoexistence(e.target.checked)} />
         <span>המספר כבר פועל באפליקציית WhatsApp Business (להמשיך להשתמש בה גם בטלפון)</span>
       </label>

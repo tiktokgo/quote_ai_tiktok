@@ -237,3 +237,8 @@
 .bIn { border: none; border-radius: 12px 12px 4px 12px; }
 .bOut { border-radius: 12px 12px 12px 4px; }
 .sectionTitle { display: flex; align-items: center; gap: 10px; }
+
+.heroLink { background: none; border: none; padding: 0; color: #fff; font: inherit; text-decoration: underline; cursor: pointer; }
+.notice a { color: #0066FE; font-weight: 600; text-decoration: underline; }
+.allClear > div:last-child { min-width: 0; }
+.allClear .taskSub { white-space: normal; }

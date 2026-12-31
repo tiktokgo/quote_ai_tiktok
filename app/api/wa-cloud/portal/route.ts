@@ -1,8 +1,9 @@
 import { runAction } from "@/lib/wa-cloud/actions";
 import { configFor, connectionsOf, publicConnection } from "@/lib/wa-cloud/connections";
 import { normalizePhone } from "@/lib/wa-cloud/graph";
-import { callerFromRequest, recentConversations } from "@/lib/wa-cloud/portal";
+import { callerFromRequest, recentConversations, setupStatus } from "@/lib/wa-cloud/portal";
 import { getBusiness, resumeConversation } from "@/lib/wa-cloud/receptionist/db";
+import { loadCatalog } from "@/lib/wa-cloud/receptionist/pricing";
 import { recentMessages } from "@/lib/wa-cloud/store";
 import { overviewOf } from "@/lib/wa-cloud/overview";
 import { rememberOwnerContact } from "@/lib/wa-cloud/owner-alert";
@@ -14,6 +15,8 @@ import { entitlementOf } from "@/lib/wa-cloud/entitlement";
  * Everything is scoped to the caller's own connected number (wa_cloud_connections.bubble_user_id).
  * POST { action: "state" } → who, entitled, the connection (no token), the business row.
  *      { action: "overview" } → this week's numbers and what waits for the owner (lib/wa-cloud/overview.ts)
+ *      { action: "catalog" } → how many priced items the business has, with a few examples (setup step 2)
+ *      { action: "setup_status" } → whether the receptionist already answered someone (setup step 5)
  *      { action: "conversations" } | { action: "messages", customer } | { action: "calls" } (missed calls)
  *      { action: <one of SHARED> … } → the same handlers as the demo page (lib/wa-cloud/actions.ts), mode "portal".
  * Connecting / disconnecting the number goes through /api/wa-cloud/signup with the same token.
@@ -57,6 +60,8 @@ export async function POST(req: Request) {
         plan: live ? { plan: live.plan, until: live.until } : null,
         connection: conn ? publicConnection(conn) : null,
         business,
+        // null = unknown: the portal then shows no setup steps.
+        setup: conn ? await setupStatus(conn.phone_number_id).catch(() => null) : { answered: false, call: false },
         // Whether the receptionist can reach the owner on Tiktok's WhatsApp (handoff / draft alerts).
         alerts: !!(caller.manychatId || business?.owner_manychat_id),
       });
@@ -67,6 +72,13 @@ export async function POST(req: Request) {
 
     if (b.action === "overview") {
       return json({ ok: true, ...(await overviewOf(conn.phone_number_id)) });
+    }
+    if (b.action === "setup_status") {
+      return json({ ok: true, ...(await setupStatus(conn.phone_number_id)) });
+    }
+    if (b.action === "catalog") {
+      const { items } = await loadCatalog(caller.userId);
+      return json({ ok: true, count: items.length, sample: items.slice(0, 3).map((i) => ({ name: i.name, price: i.price })) });
     }
     if (b.action === "calls") {
       return json({ ok: true, calls: await recentCalls(conn.phone_number_id, 30) });
